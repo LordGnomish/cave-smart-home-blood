@@ -1,0 +1,211 @@
+{
+  "schema_version": 1,
+  "base": {
+    "owner_valid": true,
+    "owner_duplicate": false,
+    "intent_valid": true,
+    "observation_present": true,
+    "held": false,
+    "pending": false,
+    "safety_missing": false,
+    "safety_stale": false,
+    "safety_unsafe": false,
+    "state_equal": false,
+    "captured": 100,
+    "now": 150,
+    "ttl": 60
+  },
+  "cases": [
+    {
+      "id": "n01_owner_invalid",
+      "overrides": {
+        "owner_valid": false
+      },
+      "expected": "invalid_state:owner_invalid"
+    },
+    {
+      "id": "n02_owner_duplicate",
+      "overrides": {
+        "owner_duplicate": true
+      },
+      "expected": "invalid_state:owner_duplicate"
+    },
+    {
+      "id": "n03_intent_invalid",
+      "overrides": {
+        "intent_valid": false
+      },
+      "expected": "invalid_state:intent_invalid"
+    },
+    {
+      "id": "n04_observation_missing",
+      "overrides": {
+        "observation_present": false
+      },
+      "expected": "invalid_state:observation_missing"
+    },
+    {
+      "id": "n05_held",
+      "overrides": {
+        "held": true
+      },
+      "expected": "hold"
+    },
+    {
+      "id": "n06_pending",
+      "overrides": {
+        "pending": true
+      },
+      "expected": "hold"
+    },
+    {
+      "id": "n07_stale_far",
+      "overrides": {
+        "now": 200
+      },
+      "expected": "deny:stale"
+    },
+    {
+      "id": "n08_safety_missing",
+      "overrides": {
+        "safety_missing": true
+      },
+      "expected": "deny:safety_missing"
+    },
+    {
+      "id": "n09_safety_stale",
+      "overrides": {
+        "safety_stale": true
+      },
+      "expected": "deny:safety_stale"
+    },
+    {
+      "id": "n10_safety_unsafe",
+      "overrides": {
+        "safety_unsafe": true
+      },
+      "expected": "deny:safety_unsafe"
+    },
+    {
+      "id": "n11_noop",
+      "overrides": {
+        "state_equal": true
+      },
+      "expected": "noop"
+    },
+    {
+      "id": "n12_proposal_only",
+      "overrides": {},
+      "expected": "proposal_only"
+    },
+    {
+      "id": "n13_ttl_zero",
+      "overrides": {
+        "ttl": 0
+      },
+      "expected": "deny:stale"
+    },
+    {
+      "id": "n14_clock_reversal",
+      "overrides": {
+        "now": 90
+      },
+      "expected": "deny:stale"
+    },
+    {
+      "id": "n15_stale_boundary",
+      "overrides": {
+        "now": 160
+      },
+      "expected": "deny:stale"
+    },
+    {
+      "id": "p01_owner_beats_duplicate",
+      "overrides": {
+        "owner_valid": false,
+        "owner_duplicate": true
+      },
+      "expected": "invalid_state:owner_invalid"
+    },
+    {
+      "id": "p02_duplicate_beats_intent",
+      "overrides": {
+        "owner_duplicate": true,
+        "intent_valid": false
+      },
+      "expected": "invalid_state:owner_duplicate"
+    },
+    {
+      "id": "p03_intent_beats_observation",
+      "overrides": {
+        "intent_valid": false,
+        "observation_present": false
+      },
+      "expected": "invalid_state:intent_invalid"
+    },
+    {
+      "id": "p04_observation_beats_hold",
+      "overrides": {
+        "observation_present": false,
+        "held": true
+      },
+      "expected": "invalid_state:observation_missing"
+    },
+    {
+      "id": "p05_hold_beats_stale",
+      "overrides": {
+        "held": true,
+        "pending": true,
+        "now": 200
+      },
+      "expected": "hold"
+    },
+    {
+      "id": "p06_stale_beats_safety",
+      "overrides": {
+        "now": 200,
+        "safety_missing": true
+      },
+      "expected": "deny:stale"
+    },
+    {
+      "id": "p07_missing_beats_stale_flag",
+      "overrides": {
+        "safety_missing": true,
+        "safety_stale": true
+      },
+      "expected": "deny:safety_missing"
+    },
+    {
+      "id": "p08_stale_flag_beats_unsafe",
+      "overrides": {
+        "safety_stale": true,
+        "safety_unsafe": true
+      },
+      "expected": "deny:safety_stale"
+    },
+    {
+      "id": "p09_equal_with_stale",
+      "overrides": {
+        "state_equal": true,
+        "now": 200
+      },
+      "expected": "deny:stale"
+    },
+    {
+      "id": "p10_equal_with_unsafe",
+      "overrides": {
+        "state_equal": true,
+        "safety_unsafe": true
+      },
+      "expected": "deny:safety_unsafe"
+    },
+    {
+      "id": "fresh_exact_now",
+      "overrides": {
+        "now": 100
+      },
+      "expected": "proposal_only"
+    }
+  ]
+}

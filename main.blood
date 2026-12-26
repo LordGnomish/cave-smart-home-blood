@@ -361,3 +361,498 @@ pub fn main() -> u8 {
     }
     return 1
 }
+
+// Synthetic fixture expansion; not a full cross-language parity claim.
+test "fixture n01_owner_invalid" {
+    let input = ReconcileInput {
+        owner_valid: false,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "invalid_state:owner_invalid"
+}
+
+test "fixture n02_owner_duplicate" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: true,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "invalid_state:owner_duplicate"
+}
+
+test "fixture n03_intent_invalid" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: false,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "invalid_state:intent_invalid"
+}
+
+test "fixture n04_observation_missing" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: false,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "invalid_state:observation_missing"
+}
+
+test "fixture n05_held" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: true,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "hold"
+}
+
+test "fixture n06_pending" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: true,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "hold"
+}
+
+test "fixture n07_stale_far" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 200,
+        ttl: 60,
+    }
+    assert project(input) == "deny:stale"
+}
+
+test "fixture n08_safety_missing" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: true,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "deny:safety_missing"
+}
+
+test "fixture n09_safety_stale" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: true,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "deny:safety_stale"
+}
+
+test "fixture n10_safety_unsafe" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: true,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "deny:safety_unsafe"
+}
+
+test "fixture n11_noop" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: true,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "noop"
+}
+
+test "fixture n12_proposal_only" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "proposal_only"
+}
+
+test "fixture n13_ttl_zero" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 0,
+    }
+    assert project(input) == "deny:stale"
+}
+
+test "fixture n14_clock_reversal" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 90,
+        ttl: 60,
+    }
+    assert project(input) == "deny:stale"
+}
+
+test "fixture n15_stale_boundary" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 160,
+        ttl: 60,
+    }
+    assert project(input) == "deny:stale"
+}
+
+test "fixture p01_owner_beats_duplicate" {
+    let input = ReconcileInput {
+        owner_valid: false,
+        owner_duplicate: true,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "invalid_state:owner_invalid"
+}
+
+test "fixture p02_duplicate_beats_intent" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: true,
+        intent_valid: false,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "invalid_state:owner_duplicate"
+}
+
+test "fixture p03_intent_beats_observation" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: false,
+        observation_present: false,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "invalid_state:intent_invalid"
+}
+
+test "fixture p04_observation_beats_hold" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: false,
+        held: true,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "invalid_state:observation_missing"
+}
+
+test "fixture p05_hold_beats_stale" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: true,
+        pending: true,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 200,
+        ttl: 60,
+    }
+    assert project(input) == "hold"
+}
+
+test "fixture p06_stale_beats_safety" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: true,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 200,
+        ttl: 60,
+    }
+    assert project(input) == "deny:stale"
+}
+
+test "fixture p07_missing_beats_stale_flag" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: true,
+        safety_stale: true,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "deny:safety_missing"
+}
+
+test "fixture p08_stale_flag_beats_unsafe" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: true,
+        safety_unsafe: true,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "deny:safety_stale"
+}
+
+test "fixture p09_equal_with_stale" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: true,
+        captured: 100,
+        now: 200,
+        ttl: 60,
+    }
+    assert project(input) == "deny:stale"
+}
+
+test "fixture p10_equal_with_unsafe" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: true,
+        state_equal: true,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    assert project(input) == "deny:safety_unsafe"
+}
+
+test "fixture fresh_exact_now" {
+    let input = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 100,
+        ttl: 60,
+    }
+    assert project(input) == "proposal_only"
+}
