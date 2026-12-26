@@ -1,0 +1,127 @@
+namespace experiment
+
+// Pure decision projection for the cave smart-home experiment.
+// Typed primitive inputs, fixed string labels out. No side effects.
+// Expiry arithmetic (captured + ttl) is explicitly outside this
+// projection: no expiry value is computed or returned, so fixed-width
+// overflow cannot occur. Freshness uses the guarded subtraction form.
+
+pub fn fresh(captured: u64, now: u64, ttl: u64) -> bool {
+    if now < captured {
+        return false
+    }
+    return now - captured < ttl
+}
+
+pub fn project(
+    owner_valid: bool,
+    owner_duplicate: bool,
+    intent_valid: bool,
+    observation_present: bool,
+    held: bool,
+    pending: bool,
+    safety_missing: bool,
+    safety_stale: bool,
+    safety_unsafe: bool,
+    state_equal: bool,
+    captured: u64,
+    now: u64,
+    ttl: u64
+) -> str {
+    if owner_valid == false {
+        return "invalid_state:owner_invalid"
+    }
+    if owner_duplicate == true {
+        return "invalid_state:owner_duplicate"
+    }
+    if intent_valid == false {
+        return "invalid_state:intent_invalid"
+    }
+    if observation_present == false {
+        return "invalid_state:observation_missing"
+    }
+    if held == true {
+        return "hold"
+    }
+    if pending == true {
+        return "hold"
+    }
+    if fresh(captured, now, ttl) == false {
+        return "deny:stale"
+    }
+    if safety_missing == true {
+        return "deny:safety_missing"
+    }
+    if safety_stale == true {
+        return "deny:safety_stale"
+    }
+    if safety_unsafe == true {
+        return "deny:safety_unsafe"
+    }
+    if state_equal == true {
+        return "noop"
+    }
+    return "proposal_only"
+}
+
+test "fresh observation with changed state proposes" {
+    assert project(true, false, true, true, false, false, false, false, false, false, 100, 150, 60) == "proposal_only"
+}
+
+test "fresh observation with equal state is noop" {
+    assert project(true, false, true, true, false, false, false, false, false, true, 100, 150, 60) == "noop"
+}
+
+test "captured equal to now is fresh and proposes" {
+    assert project(true, false, true, true, false, false, false, false, false, false, 100, 100, 60) == "proposal_only"
+}
+
+test "exact ttl boundary is stale and denied" {
+    assert project(true, false, true, true, false, false, false, false, false, false, 100, 160, 60) == "deny:stale"
+}
+
+test "elapsed beyond ttl is stale and denied" {
+    assert project(true, false, true, true, false, false, false, false, false, false, 100, 161, 60) == "deny:stale"
+}
+
+test "now before captured is stale and denied" {
+    assert project(true, false, true, true, false, false, false, false, false, false, 100, 99, 60) == "deny:stale"
+}
+
+test "missing observation is invalid state" {
+    assert project(true, false, true, false, false, false, false, false, false, false, 100, 150, 60) == "invalid_state:observation_missing"
+}
+
+test "invalid owner is invalid state" {
+    assert project(false, false, true, true, false, false, false, false, false, false, 100, 150, 60) == "invalid_state:owner_invalid"
+}
+
+test "duplicate owner is invalid state" {
+    assert project(true, true, true, true, false, false, false, false, false, false, 100, 150, 60) == "invalid_state:owner_duplicate"
+}
+
+test "invalid intent is invalid state" {
+    assert project(true, false, false, true, false, false, false, false, false, false, 100, 150, 60) == "invalid_state:intent_invalid"
+}
+
+test "held input holds before freshness" {
+    assert project(true, false, true, true, true, false, false, false, false, false, 100, 150, 60) == "hold"
+}
+
+test "pending input holds before freshness" {
+    assert project(true, false, true, true, false, true, false, false, false, false, 100, 150, 60) == "hold"
+}
+
+test "missing safety gate denies" {
+    assert project(true, false, true, true, false, false, true, false, false, false, 100, 150, 60) == "deny:safety_missing"
+}
+
+test "stale safety gate denies" {
+    assert project(true, false, true, true, false, false, false, true, false, false, 100, 150, 60) == "deny:safety_stale"
+}
+
+test "unsafe safety gate denies" {
+    assert project(true, false, true, true, false, false, false, false, true, false, 100, 150, 60) == "deny:safety_unsafe"
+}
+
+pub fn main() -> u8 { return 0 }
