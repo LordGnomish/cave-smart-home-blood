@@ -937,3 +937,171 @@ test "common u32max_age" {
 test "common u32max_age_short_ttl" {
     assert !fresh_age(4294967295, 1)
 }
+
+// OEM ZEWA i-SAFE read-only classification of host-validated status word.
+// 0 no documented alert bits (NOT physical safety), 1 alert, 2 unknown.
+// Retain a fresh documented alert even with unknown additional bits.
+@derive(Copy)
+struct JudoStatus {
+    device_type: u8,
+    status_length: u8,
+    status_word_le: u32,
+    fresh_poll: bool,
+    validated_response: bool,
+    busy: bool,
+}
+priv fn judo_valid(s: JudoStatus) -> bool {
+    return s.device_type == 68 && s.status_length == 4 && s.fresh_poll && s.validated_response && !s.busy
+}
+priv fn judo_status_class(s: JudoStatus) -> u8 {
+    if !judo_valid(s) { return 2 }
+    if (s.status_word_le & 376) != 0 { return 1 }
+    if (s.status_word_le & 4294950400) != 0 { return 2 }
+    return 0
+}
+priv fn judo_literal_leakage(s: JudoStatus) -> bool {
+    return judo_valid(s) && (s.status_word_le & 64) != 0
+}
+priv fn judo_reported_open_valid(s: JudoStatus) -> bool {
+    return judo_valid(s) && (s.status_word_le & 4294950400) == 0 && (s.status_word_le & 16384) != 0
+}
+
+test "judo nominal_zero" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 0, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 0
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo oem_holiday_open" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 16388, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 0
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == true
+}
+
+test "judo duration_close" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 32, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 1
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo literal_leak" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 64, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 1
+    assert judo_literal_leakage(input) == true
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo volume_limit" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 8, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 1
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo flow_limit" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 16, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 1
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo microleak_alert" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 256, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 1
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo concurrent_duration_leak" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 96, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 1
+    assert judo_literal_leakage(input) == true
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo manual_closure" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 2, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 0
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo busy" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 64, fresh_poll: true, validated_response: true, busy: true }
+    assert judo_status_class(input) == 2
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo stale" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 64, fresh_poll: false, validated_response: true, busy: false }
+    assert judo_status_class(input) == 2
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo bad_upstream" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 64, fresh_poll: true, validated_response: false, busy: false }
+    assert judo_status_class(input) == 2
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo wrong_type" {
+    let input = JudoStatus { device_type: 67, status_length: 4, status_word_le: 64, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 2
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo short" {
+    let input = JudoStatus { device_type: 68, status_length: 3, status_word_le: 64, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 2
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo long" {
+    let input = JudoStatus { device_type: 68, status_length: 5, status_word_le: 64, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 2
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo unknown_bit" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 512, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 2
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo unknown_with_leak" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 576, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 1
+    assert judo_literal_leakage(input) == true
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo unknown_with_reported_open" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 16896, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 2
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == false
+}
+
+test "judo reported_open_with_alert" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 16416, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 1
+    assert judo_literal_leakage(input) == false
+    assert judo_reported_open_valid(input) == true
+}
+
+test "judo all_bits" {
+    let input = JudoStatus { device_type: 68, status_length: 4, status_word_le: 4294967295, fresh_poll: true, validated_response: true, busy: false }
+    assert judo_status_class(input) == 1
+    assert judo_literal_leakage(input) == true
+    assert judo_reported_open_valid(input) == false
+}
