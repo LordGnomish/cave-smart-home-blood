@@ -856,3 +856,84 @@ test "fixture fresh_exact_now" {
     }
     assert project(input) == "proposal_only"
 }
+
+// Common Rattle/Blood comparison: synthetic only.
+
+struct ProposalFlags {
+    owned: bool,
+    fresh: bool,
+    hold: bool,
+    safe: bool,
+    drift: bool,
+    outstanding: bool,
+}
+priv fn may_propose(s: ProposalFlags) -> bool {
+    return s.owned && s.fresh && !s.hold && s.safe && s.drift && !s.outstanding
+}
+priv fn fresh_age(age_seconds: u32, ttl_seconds: u32) -> bool {
+    return age_seconds < ttl_seconds
+}
+
+test "common all_true" {
+    assert may_propose(ProposalFlags { owned: true, fresh: true, hold: false, safe: true, drift: true, outstanding: false })
+}
+
+test "common neg_owned" {
+    assert !may_propose(ProposalFlags { owned: false, fresh: true, hold: false, safe: true, drift: true, outstanding: false })
+}
+
+test "common neg_fresh" {
+    assert !may_propose(ProposalFlags { owned: true, fresh: false, hold: false, safe: true, drift: true, outstanding: false })
+}
+
+test "common neg_hold" {
+    assert !may_propose(ProposalFlags { owned: true, fresh: true, hold: true, safe: true, drift: true, outstanding: false })
+}
+
+test "common neg_safe" {
+    assert !may_propose(ProposalFlags { owned: true, fresh: true, hold: false, safe: false, drift: true, outstanding: false })
+}
+
+test "common neg_drift" {
+    assert !may_propose(ProposalFlags { owned: true, fresh: true, hold: false, safe: true, drift: false, outstanding: false })
+}
+
+test "common neg_outstanding" {
+    assert !may_propose(ProposalFlags { owned: true, fresh: true, hold: false, safe: true, drift: true, outstanding: true })
+}
+
+test "common held_and_outstanding" {
+    assert !may_propose(ProposalFlags { owned: true, fresh: true, hold: true, safe: true, drift: true, outstanding: true })
+}
+
+test "common all_false" {
+    assert !may_propose(ProposalFlags { owned: false, fresh: false, hold: true, safe: false, drift: false, outstanding: true })
+}
+
+test "common age_zero" {
+    assert fresh_age(0, 300)
+}
+
+test "common age_below_ttl" {
+    assert fresh_age(299, 300)
+}
+
+test "common age_equal_ttl" {
+    assert !fresh_age(300, 300)
+}
+
+test "common ttl_zero" {
+    assert !fresh_age(0, 0)
+}
+
+test "common u32max_ttl_small_age" {
+    assert fresh_age(1, 4294967295)
+}
+
+test "common u32max_age" {
+    assert !fresh_age(4294967295, 4294967295)
+}
+
+test "common u32max_age_short_ttl" {
+    assert !fresh_age(4294967295, 1)
+}
