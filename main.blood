@@ -338,28 +338,40 @@ test "unsafe safety gate denies" {
     }) == "deny:safety_unsafe"
 }
 
-pub fn main() -> u8 {
-    // Deterministic inert synthetic demo: fixed constants only, no
-    // live device, clock, environment, or network input.
-    let synthetic = ReconcileInput {
-        owner_valid: true,
-        owner_duplicate: false,
-        intent_valid: true,
-        observation_present: true,
-        held: false,
-        pending: false,
-        safety_missing: false,
-        safety_stale: false,
-        safety_unsafe: false,
-        state_equal: false,
-        captured: 100,
-        now: 150,
-        ttl: 60,
+// Strict synthetic native CLI; only reads process argv and writes proposal JSON.
+priv fn parse_shadow_arg(index: u64) -> Option<u32> {
+    let .Some(raw) = std.rt.arg_at(index) else { return .None }
+    if raw.len() == 0u64 || raw.len() > 10u64 || raw.byte(0u64) == 43u8 { return .None }
+    try {
+        let n = std.text.parse_u64(raw)?
+        if n > 4294967295u64 { return .None }
+        .Some(n.to_u32())
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
     }
-    if project(synthetic) == "proposal_only" {
-        return 0
+}
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let .Some(owned) = parse_shadow_arg(0u64) else { return 2 }
+    let .Some(fresh) = parse_shadow_arg(1u64) else { return 2 }
+    let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
+    let .Some(safe) = parse_shadow_arg(3u64) else { return 2 }
+    let .Some(drift) = parse_shadow_arg(4u64) else { return 2 }
+    let .Some(outstanding) = parse_shadow_arg(5u64) else { return 2 }
+    let .Some(age) = parse_shadow_arg(6u64) else { return 2 }
+    let .Some(ttl) = parse_shadow_arg(7u64) else { return 2 }
+    if std.rt.arg_at(8u64) is .Some(_) { return 2 }
+    if owned > 1 || fresh > 1 || hold > 1 || safe > 1 || drift > 1 || outstanding > 1 { return 2 }
+    let proposal = may_propose(ProposalFlags {
+        owned: owned == 1, fresh: fresh == 1 && fresh_age(age, ttl), hold: hold == 1, safe: safe == 1,
+        drift: drift == 1, outstanding: outstanding == 1,
+    })
+    try {
+        std.sys.Stdio.write_out("{\"may_propose\":${proposal},\"mode\":\"shadow_only\"}\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 3,
     }
-    return 1
 }
 
 // Synthetic fixture expansion; not a full cross-language parity claim.
