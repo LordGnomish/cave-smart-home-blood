@@ -1,19 +1,14 @@
 namespace experiment
 
 // Pure decision projection for the cave smart-home experiment.
-// Typed primitive inputs, fixed string labels out. No side effects.
+// Named-field struct input, fixed string labels out. No side effects.
 // Expiry arithmetic (captured + ttl) is explicitly outside this
-// projection: no expiry value is computed or returned, so fixed-width
+// projection: no expire value is computed or returned, so fixed-width
 // overflow cannot occur. Freshness uses the guarded subtraction form.
+// main wires one deterministic inert synthetic scenario; it reads no
+// device, clock, environment, or untrusted input.
 
-pub fn fresh(captured: u64, now: u64, ttl: u64) -> bool {
-    if now < captured {
-        return false
-    }
-    return now - captured < ttl
-}
-
-pub fn project(
+struct ReconcileInput {
     owner_valid: bool,
     owner_duplicate: bool,
     intent_valid: bool,
@@ -26,102 +21,343 @@ pub fn project(
     state_equal: bool,
     captured: u64,
     now: u64,
-    ttl: u64
-) -> str {
-    if owner_valid == false {
+    ttl: u64,
+}
+
+priv fn fresh(captured: u64, now: u64, ttl: u64) -> bool {
+    if now < captured {
+        return false
+    }
+    return now - captured < ttl
+}
+
+priv fn project(input: ReconcileInput) -> str {
+    if input.owner_valid == false {
         return "invalid_state:owner_invalid"
     }
-    if owner_duplicate == true {
+    if input.owner_duplicate == true {
         return "invalid_state:owner_duplicate"
     }
-    if intent_valid == false {
+    if input.intent_valid == false {
         return "invalid_state:intent_invalid"
     }
-    if observation_present == false {
+    if input.observation_present == false {
         return "invalid_state:observation_missing"
     }
-    if held == true {
+    if input.held == true {
         return "hold"
     }
-    if pending == true {
+    if input.pending == true {
         return "hold"
     }
-    if fresh(captured, now, ttl) == false {
+    if fresh(input.captured, input.now, input.ttl) == false {
         return "deny:stale"
     }
-    if safety_missing == true {
+    if input.safety_missing == true {
         return "deny:safety_missing"
     }
-    if safety_stale == true {
+    if input.safety_stale == true {
         return "deny:safety_stale"
     }
-    if safety_unsafe == true {
+    if input.safety_unsafe == true {
         return "deny:safety_unsafe"
     }
-    if state_equal == true {
+    if input.state_equal == true {
         return "noop"
     }
     return "proposal_only"
 }
 
 test "fresh observation with changed state proposes" {
-    assert project(true, false, true, true, false, false, false, false, false, false, 100, 150, 60) == "proposal_only"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }) == "proposal_only"
 }
 
 test "fresh observation with equal state is noop" {
-    assert project(true, false, true, true, false, false, false, false, false, true, 100, 150, 60) == "noop"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: true,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }) == "noop"
 }
 
 test "captured equal to now is fresh and proposes" {
-    assert project(true, false, true, true, false, false, false, false, false, false, 100, 100, 60) == "proposal_only"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 100,
+        ttl: 60,
+    }) == "proposal_only"
 }
 
 test "exact ttl boundary is stale and denied" {
-    assert project(true, false, true, true, false, false, false, false, false, false, 100, 160, 60) == "deny:stale"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 160,
+        ttl: 60,
+    }) == "deny:stale"
 }
 
 test "elapsed beyond ttl is stale and denied" {
-    assert project(true, false, true, true, false, false, false, false, false, false, 100, 161, 60) == "deny:stale"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 161,
+        ttl: 60,
+    }) == "deny:stale"
 }
 
 test "now before captured is stale and denied" {
-    assert project(true, false, true, true, false, false, false, false, false, false, 100, 99, 60) == "deny:stale"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 99,
+        ttl: 60,
+    }) == "deny:stale"
 }
 
 test "missing observation is invalid state" {
-    assert project(true, false, true, false, false, false, false, false, false, false, 100, 150, 60) == "invalid_state:observation_missing"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: false,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }) == "invalid_state:observation_missing"
 }
 
 test "invalid owner is invalid state" {
-    assert project(false, false, true, true, false, false, false, false, false, false, 100, 150, 60) == "invalid_state:owner_invalid"
+    assert project(ReconcileInput {
+        owner_valid: false,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }) == "invalid_state:owner_invalid"
 }
 
 test "duplicate owner is invalid state" {
-    assert project(true, true, true, true, false, false, false, false, false, false, 100, 150, 60) == "invalid_state:owner_duplicate"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: true,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }) == "invalid_state:owner_duplicate"
 }
 
 test "invalid intent is invalid state" {
-    assert project(true, false, false, true, false, false, false, false, false, false, 100, 150, 60) == "invalid_state:intent_invalid"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: false,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }) == "invalid_state:intent_invalid"
 }
 
 test "held input holds before freshness" {
-    assert project(true, false, true, true, true, false, false, false, false, false, 100, 150, 60) == "hold"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: true,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }) == "hold"
 }
 
 test "pending input holds before freshness" {
-    assert project(true, false, true, true, false, true, false, false, false, false, 100, 150, 60) == "hold"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: true,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }) == "hold"
 }
 
 test "missing safety gate denies" {
-    assert project(true, false, true, true, false, false, true, false, false, false, 100, 150, 60) == "deny:safety_missing"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: true,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }) == "deny:safety_missing"
 }
 
 test "stale safety gate denies" {
-    assert project(true, false, true, true, false, false, false, true, false, false, 100, 150, 60) == "deny:safety_stale"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: true,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }) == "deny:safety_stale"
 }
 
 test "unsafe safety gate denies" {
-    assert project(true, false, true, true, false, false, false, false, true, false, 100, 150, 60) == "deny:safety_unsafe"
+    assert project(ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: true,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }) == "deny:safety_unsafe"
 }
 
-pub fn main() -> u8 { return 0 }
+pub fn main() -> u8 {
+    // Deterministic inert synthetic demo: fixed constants only, no
+    // live device, clock, environment, or network input.
+    let synthetic = ReconcileInput {
+        owner_valid: true,
+        owner_duplicate: false,
+        intent_valid: true,
+        observation_present: true,
+        held: false,
+        pending: false,
+        safety_missing: false,
+        safety_stale: false,
+        safety_unsafe: false,
+        state_equal: false,
+        captured: 100,
+        now: 150,
+        ttl: 60,
+    }
+    if project(synthetic) == "proposal_only" {
+        return 0
+    }
+    return 1
+}
