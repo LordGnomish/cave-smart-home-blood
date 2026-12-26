@@ -396,10 +396,31 @@ priv fn run_judo_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     }
 }
 
+priv fn run_zehnder_shadow() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(a0) = parse_shadow_arg(1u64) else { return 2 }
+    let .Some(a1) = parse_shadow_arg(2u64) else { return 2 }
+    let .Some(a2) = parse_shadow_arg(3u64) else { return 2 }
+    let .Some(a3) = parse_shadow_arg(4u64) else { return 2 }
+    let .Some(a4) = parse_shadow_arg(5u64) else { return 2 }
+    let .Some(a5) = parse_shadow_arg(6u64) else { return 2 }
+    let .Some(a6) = parse_shadow_arg(7u64) else { return 2 }
+    let .Some(a7) = parse_shadow_arg(8u64) else { return 2 }
+    if std.sys.Env.arg(9u64) is .Some(_) { return 2 }
+    if a0 > 255 || a1 > 1 || a2 > 1 || a3 > 1 || a4 > 1 || a5 > 1 || a7 > 1 { return 2 }
+    let quality = zehnder_quality(a0.to_u8(), a1 == 1, a2 == 1, a3 == 1, a4 == 1, a5 == 1, a6, a7 == 1)
+    try {
+        std.sys.Stdio.write_out("{\"quality\":${quality},\"mode\":\"shadow_only\"}\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 3,
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let .Some(mode) = std.sys.Env.arg(0u64) else { return 2 }
     if mode == "hue" { return run_hue_shadow() }
     if mode == "judo" { return run_judo_shadow() }
+    if mode == "zehnder" { return run_zehnder_shadow() }
     let .Some(owned) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(fresh) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
