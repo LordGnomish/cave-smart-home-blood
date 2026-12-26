@@ -89,6 +89,8 @@ jobs:
             test "$("$evidence/program")" = 'hello from smoke'
           else
             python3 scripts/check_shadow_cli.py "$evidence/program" | tee "$evidence/cli-tests.txt"
+            python3 scripts/check_hue_shadow_cli.py "$evidence/program" hue | tee "$evidence/hue-cli-tests.txt"
+            python3 scripts/check_judo_shadow_cli.py "$evidence/program" judo | tee "$evidence/judo-cli-tests.txt"
           fi
       - name: Preserve research evidence
         if: always()
