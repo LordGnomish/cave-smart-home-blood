@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [compiler-smoke, application-native, protect-fixture-native, hue-dispatch-native]
+        lane: [compiler-smoke, application-native, protect-fixture-native, hue-dispatch-native, hue-event-parity-native]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -53,6 +53,47 @@ jobs:
             "$blood" --version
             sha256sum "$blood"
           } | tee "$evidence/identity.txt"
+          if [ "$LANE" = hue-event-parity-native ]; then
+            # Pure normalized-result sequence model, isolated from the app workspace.
+            # No SSE/HA transport, provider or command execution; no fallback engine.
+            export BLOOD_NO_VERDICT_CACHE=1
+            policy="$GITHUB_WORKSPACE/research/hue-event-parity"
+            fixture="$policy/fixtures.json"
+            test -f "$policy/package.blood" && test -f "$policy/main.blood" && test -f "$policy/README.md" && test -f "$fixture" && test -f "$policy/oracle.py" && test -f "$policy/test_oracle.py" && test -f "$policy/build_vectors.py"
+            printf '%s  %s\n' e8952caa848d88bf179f501e6ea73a18f08e23bb2b4cf01b73a33493870af12a "$fixture" | sha256sum --check | tee "$evidence/hue-event-fixture-check.txt"
+            sha256sum "$policy/"{package.blood,main.blood,README.md,fixtures.json,oracle.py,test_oracle.py,build_vectors.py} | tee "$evidence/hue-event-inputs.sha256"
+            (cd "$policy"; PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_oracle) 2>&1 | tee "$evidence/hue-event-python-oracle.txt"
+            mkdir -p "$tmp/hue-event-parity"
+            cp "$policy/"{main.blood,package.blood} "$tmp/hue-event-parity/"
+            cd "$tmp/hue-event-parity"
+            "$blood" pkg lock
+            "$blood" check --all-errors 2>&1 | tee "$evidence/hue-event-check.txt"
+            grep -Fxq 'ok: check' "$evidence/hue-event-check.txt"
+            "$blood" lint 2>&1 | tee "$evidence/hue-event-lint.txt"
+            grep -Fxq 'ok: 0 lint findings' "$evidence/hue-event-lint.txt"
+            "$blood" test main.blood --list 2>&1 | tee "$evidence/hue-event-discovery.txt"
+            python3 - "$fixture" "$evidence/hue-event-discovery.txt" <<'PY'
+          import json,pathlib,re,sys
+          fixture=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          expected=sorted(case['name'] for case in fixture['cases'])
+          if fixture['schema']!=1 or len(expected)!=40 or len(set(expected))!=40:
+              raise SystemExit('Hue event fixture invalid')
+          data=pathlib.Path(sys.argv[2]).read_text()
+          names=re.findall(r'(?m)^hue_event_parity\.([a-z0-9_]+) \(depth 0, Direct\) native$',data)
+          if names!=expected or len(re.findall(r'(?m)^ok listed=40 picked=40 executed=0 passed=0 failed=0 skipped=0 refused=0\s*$',data))!=1:
+              raise SystemExit('Hue event discovery mismatch')
+          PY
+            "$blood" test main.blood --engine native 2>&1 | tee "$evidence/hue-event-native-tests.txt"
+            python3 - "$evidence/hue-event-native-tests.txt" <<'PY'
+          import pathlib,re,sys
+          data=pathlib.Path(sys.argv[1]).read_text()
+          rows=re.findall(r'(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$',data)
+          if len(rows)!=1 or tuple(map(int,rows[0]))!=(0,40,40,40,0,0,0):
+              raise SystemExit('Hue event native execution mismatch')
+          PY
+            # Synthetic reported observation only; no live-event or write readiness claim.
+            exit 0
+          fi
           if [ "$LANE" = hue-dispatch-native ]; then
             # Pure policy only: isolate the independent package from the root workspace.
             # No device/provider libraries, external configuration, build or execution.
