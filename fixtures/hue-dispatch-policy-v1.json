@@ -1,0 +1,507 @@
+{
+  "schema": 1,
+  "source": {
+    "repo": "LordGnomish/cave-smart-home",
+    "base": "4d115f82640c7125ab0ded1fc05a7e7f75008a89",
+    "fixture": "research/sqlite-c-abi/hue_dispatch_fixture.inc",
+    "fixture_sha256": "dc65ab2fc150277496ea50d6b5d154b67bbb25f144527ab716dbbce5f2f2c225"
+  },
+  "base": {
+    "scope": 1,
+    "authority_revision": 30,
+    "config_generation": 2,
+    "snapshot_revision": 11,
+    "snapshot_fence": 21,
+    "lease_id": 5,
+    "lease_fence": 7,
+    "observation_seq": 101,
+    "now": 1001,
+    "expires": 1030,
+    "authority_until": 1050,
+    "attempt": "attempt-a",
+    "emission": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "authority_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "next_authority_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "config_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "receipt_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "safe": true,
+    "cutover": false,
+    "known": true,
+    "hue": {
+      "receipt_id": 77,
+      "pair_epoch": 7,
+      "policy_generation": 42,
+      "policy_until": 1050,
+      "controller": 11,
+      "physical": 22,
+      "binding": 3,
+      "registry": 3,
+      "profile": 4,
+      "profile_revision": 8,
+      "intent_seq": 11,
+      "observation_expiry": 1030,
+      "op": 2,
+      "value": 1,
+      "verified": true
+    }
+  },
+  "journal_states": {
+    "absent": -1,
+    "pending": 0,
+    "uncertain": 2,
+    "observed": 3
+  },
+  "consume_results": {
+    "new": 1,
+    "historical": 2,
+    "invalid": 3,
+    "stale": 4,
+    "unknown": -1
+  },
+  "dispatch_or_observe_results": {
+    "denied": 0,
+    "observed": 1,
+    "unknown": -1
+  },
+  "cases": [
+    {
+      "name": "hue_unverified_denied",
+      "start": "empty",
+      "action": "consume",
+      "request": {
+        "hue.verified": false
+      },
+      "expected": {
+        "result": "invalid",
+        "journal": "absent",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_repaired_epoch_denied",
+      "start": "empty",
+      "action": "consume",
+      "request": {
+        "hue.pair_epoch": 8
+      },
+      "expected": {
+        "result": "stale",
+        "journal": "absent",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_policy_denied",
+      "start": "empty",
+      "action": "consume",
+      "request": {
+        "hue.policy_generation": 43
+      },
+      "expected": {
+        "result": "stale",
+        "journal": "absent",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_foreign_resource_denied",
+      "start": "empty",
+      "action": "consume",
+      "request": {
+        "hue.physical": 23
+      },
+      "expected": {
+        "result": "stale",
+        "journal": "absent",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_wrong_binding_denied",
+      "start": "empty",
+      "action": "consume",
+      "request": {
+        "hue.binding": 4
+      },
+      "expected": {
+        "result": "stale",
+        "journal": "absent",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_wrong_intent_denied",
+      "start": "empty",
+      "action": "consume",
+      "request": {
+        "hue.intent_seq": 12
+      },
+      "expected": {
+        "result": "stale",
+        "journal": "absent",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_unsupported_operation_denied",
+      "start": "empty",
+      "action": "consume",
+      "request": {
+        "hue.op": 3
+      },
+      "expected": {
+        "result": "invalid",
+        "journal": "absent",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_substituted_power_denied",
+      "start": "empty",
+      "action": "consume",
+      "request": {
+        "hue.op": 1,
+        "hue.value": 0
+      },
+      "expected": {
+        "result": "stale",
+        "journal": "absent",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_exact_intent_atomically_committed",
+      "start": "empty",
+      "action": "consume",
+      "expected": {
+        "result": "new",
+        "journal": "pending",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_historical_payload_mismatch_denied",
+      "start": "pending_current",
+      "action": "consume",
+      "request": {
+        "hue.op": 1,
+        "hue.value": 0
+      },
+      "expected": {
+        "result": "invalid",
+        "journal": "pending",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_dispatch_deadline_substitution_denied",
+      "start": "pending_current",
+      "action": "dispatch",
+      "request": {
+        "expires": 1031
+      },
+      "expected": {
+        "result": "denied",
+        "journal": "pending",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_backward_clock_denied",
+      "start": "pending_current",
+      "action": "dispatch",
+      "request": {
+        "now": 1000
+      },
+      "expected": {
+        "result": "denied",
+        "journal": "pending",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_exact_expiry_denied",
+      "start": "pending_current",
+      "action": "dispatch",
+      "request": {
+        "now": 1030
+      },
+      "expected": {
+        "result": "denied",
+        "journal": "pending",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_revoked_between_admit_and_send",
+      "start": "pending_current",
+      "action": "dispatch",
+      "authority": {
+        "hue.pair_epoch": 8
+      },
+      "expected": {
+        "result": "denied",
+        "journal": "pending",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_historical_never_sends",
+      "start": "pending_restart",
+      "action": "consume_then_dispatch",
+      "expected_consume": "historical",
+      "expected": {
+        "result": "denied",
+        "journal": "pending",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_confirm_only_observed_effect",
+      "start": "empty",
+      "action": "consume_then_dispatch",
+      "expected_consume": "new",
+      "expected": {
+        "result": "observed",
+        "journal": "observed",
+        "effects": 1
+      }
+    },
+    {
+      "name": "hue_one_shot_claim",
+      "start": "observed",
+      "action": "dispatch",
+      "simulate_stale_in_memory_witness": true,
+      "expected": {
+        "result": "denied",
+        "journal": "observed",
+        "effects": 1
+      }
+    },
+    {
+      "name": "hue_explicit_off_exact_readback",
+      "start": "empty",
+      "action": "consume_then_dispatch",
+      "request": {
+        "hue.op": 1,
+        "hue.value": 0
+      },
+      "authority": {
+        "hue.op": 1,
+        "hue.value": 0
+      },
+      "expected_consume": "new",
+      "expected": {
+        "result": "observed",
+        "journal": "observed",
+        "effects": 1
+      }
+    },
+    {
+      "name": "hue_lost_response_unknown",
+      "start": "empty",
+      "action": "consume_then_dispatch",
+      "fault": "response_lost",
+      "expected_consume": "new",
+      "expected": {
+        "result": "unknown",
+        "journal": "uncertain",
+        "effects": 1
+      }
+    },
+    {
+      "name": "hue_wrong_readback_not_success",
+      "start": "uncertain_effect",
+      "action": "observe",
+      "readback": {
+        "value": 0
+      },
+      "expected": {
+        "result": "denied",
+        "journal": "uncertain",
+        "effects": 1
+      }
+    },
+    {
+      "name": "hue_stale_readback_not_success",
+      "start": "uncertain_effect",
+      "action": "observe",
+      "readback": {
+        "observed": 101
+      },
+      "expected": {
+        "result": "denied",
+        "journal": "uncertain",
+        "effects": 1
+      }
+    },
+    {
+      "name": "hue_foreign_readback_not_success",
+      "start": "uncertain_effect",
+      "action": "observe",
+      "readback": {
+        "pair_epoch": 8
+      },
+      "expected": {
+        "result": "denied",
+        "journal": "uncertain",
+        "effects": 1
+      }
+    },
+    {
+      "name": "hue_exact_readback_resolves_without_replay",
+      "start": "uncertain_effect",
+      "action": "observe",
+      "expected": {
+        "result": "observed",
+        "journal": "observed",
+        "effects": 1
+      }
+    },
+    {
+      "name": "hue_revoked_after_claim_before_effect",
+      "start": "empty",
+      "action": "consume_then_dispatch",
+      "fault": "revoke_after_claim",
+      "expected_consume": "new",
+      "expected": {
+        "result": "denied",
+        "journal": "uncertain",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_unavailable_effect_remains_unknown",
+      "start": "empty",
+      "action": "consume_then_dispatch",
+      "fault": "effect_unavailable",
+      "expected_consume": "new",
+      "expected": {
+        "result": "unknown",
+        "journal": "uncertain",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_readback_absent_stays_unknown",
+      "start": "uncertain_no_effect",
+      "action": "observe",
+      "expected": {
+        "result": "denied",
+        "journal": "uncertain",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_newer_attempt_blocked_while_uncertain",
+      "start": "uncertain_no_effect",
+      "action": "consume",
+      "request": {
+        "attempt": "attempt-next",
+        "authority_revision": 31,
+        "authority_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "next_authority_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "emission": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "receipt_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "snapshot_revision": 12,
+        "snapshot_fence": 22,
+        "observation_seq": 102,
+        "hue.receipt_id": 78,
+        "hue.intent_seq": 12
+      },
+      "authority": {
+        "receipt_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "snapshot_revision": 12,
+        "snapshot_fence": 22,
+        "observation_seq": 102,
+        "hue.receipt_id": 78,
+        "hue.intent_seq": 12
+      },
+      "expected": {
+        "result": "stale",
+        "journal": "uncertain",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_plain_consumption_cannot_bypass_uncertain_scope",
+      "start": "uncertain_no_effect",
+      "action": "consume",
+      "request": {
+        "attempt": "attempt-next",
+        "authority_revision": 31,
+        "authority_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "next_authority_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "emission": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "receipt_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "snapshot_revision": 12,
+        "snapshot_fence": 22,
+        "observation_seq": 102,
+        "hue.receipt_id": 78,
+        "hue.intent_seq": 12,
+        "hue": null
+      },
+      "authority": {
+        "receipt_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "snapshot_revision": 12,
+        "snapshot_fence": 22,
+        "observation_seq": 102,
+        "hue.receipt_id": 78,
+        "hue.intent_seq": 12
+      },
+      "expected": {
+        "result": "stale",
+        "journal": "uncertain",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_crash_after_admit_before_claim_no_replay",
+      "start": "empty",
+      "action": "crash_restart",
+      "fault": "death_after_intent_commit",
+      "expected_consume": "historical",
+      "expected_observe": "denied",
+      "expected": {
+        "result": "denied",
+        "journal": "pending",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_crash_after_claim_before_effect_no_replay",
+      "start": "empty",
+      "action": "crash_restart",
+      "fault": "death_after_claim",
+      "expected_consume": "historical",
+      "expected_observe": "denied",
+      "expected": {
+        "result": "denied",
+        "journal": "uncertain",
+        "effects": 0
+      }
+    },
+    {
+      "name": "hue_crash_after_fake_effect_no_replay",
+      "start": "empty",
+      "action": "crash_restart",
+      "fault": "death_after_fake_effect",
+      "expected_consume": "historical",
+      "expected": {
+        "result": "denied",
+        "journal": "uncertain",
+        "effects": 1
+      }
+    },
+    {
+      "name": "hue_restart_observes_exact_effect_only",
+      "start": "uncertain_effect_restart",
+      "action": "observe",
+      "expected": {
+        "result": "observed",
+        "journal": "observed",
+        "effects": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,591 @@
+namespace hue_dispatch_policy
+
+// Pure synthetic post-receipt decision candidate. No I/O, persistence, FFI,
+// authenticating receipt, command or transport. The existing native Hue
+// receipt gate is unchanged and remains upstream of this fixture model.
+// Journal states: absent=255 pending=0 uncertain=2 observed=3.
+// Consume result: new=1 historical=2 invalid=3 stale=4 unknown=-1.
+// Claim/observe return observed/allowed=1 denied=0 unknown=-1.
+pub struct HueIntent {
+    receipt_id:u64, pair_epoch:u64, policy_generation:u64, policy_until:u64,
+    controller:u64, physical:u64, binding:u64, registry:u64, profile:u64,
+    profile_revision:u64, intent_seq:u64, observation_expiry:u64,
+    op:u8, value:u8, verified:bool
+}
+pub struct Receipt {
+    scope:u64, authority_revision:u64, config_generation:u64, snapshot_revision:u64,
+    snapshot_fence:u64, lease_id:u64, lease_fence:u64, observation_seq:u64,
+    now:u64, expires:u64, attempt:u64, emission:[u64;4], authority_hash:[u64;4],
+    next_authority_hash:[u64;4], config_hash:[u64;4], receipt_hash:[u64;4],
+    has_hue:bool, hue:HueIntent
+}
+pub struct Authority {
+    current:Receipt, authority_until:u64, consumed_snapshot:u64, consumed_fence:u64,
+    consumed_observation:u64, safe:bool, cutover:bool, known:bool
+}
+pub struct Journal { state:u8, original:Receipt }
+pub struct Readback {
+    present:bool, attempt:u64,scope:u64,receipt_id:u64,pair_epoch:u64,
+    policy_generation:u64, controller:u64, physical:u64,binding:u64,
+    observed:u64,value:u8
+}
+pub struct Decision { authority:Authority, journal:Journal, result:i32, witness:bool }
+
+priv fn same_hash(x:[u64;4], y:[u64;4])->bool {
+    for i in 0..4 { if x[i]!=y[i] {return false} }
+    true
+}
+priv fn nonzero_hash(x:[u64;4])->bool {
+    for i in 0..4 {if x[i]!=0 {return true}}
+    false
+}
+priv fn same_hue(x:HueIntent,y:HueIntent)->bool {
+    x.verified==y.verified && x.receipt_id==y.receipt_id && x.pair_epoch==y.pair_epoch &&
+    x.policy_generation==y.policy_generation && x.policy_until==y.policy_until &&
+    x.controller==y.controller && x.physical==y.physical && x.binding==y.binding &&
+    x.registry==y.registry && x.profile==y.profile && x.profile_revision==y.profile_revision &&
+    x.intent_seq==y.intent_seq && x.observation_expiry==y.observation_expiry &&
+    x.op==y.op && x.value==y.value
+}
+priv fn valid_hue(x:HueIntent,expires:u64)->bool {
+    x.verified && x.receipt_id>0 && x.pair_epoch>0 && x.policy_generation>0 &&
+    x.policy_until>=expires && x.controller>0 && x.physical>0 && x.binding>0 &&
+    x.registry>0 && x.profile>0 && x.profile_revision>0 && x.intent_seq>0 &&
+    x.observation_expiry>=expires && ((x.op==1 && x.value==0)||(x.op==2 && x.value==1))
+}
+priv fn same_receipt(x:Receipt,y:Receipt)->bool {
+    x.scope==y.scope && x.authority_revision==y.authority_revision &&
+    x.config_generation==y.config_generation && x.snapshot_revision==y.snapshot_revision &&
+    x.snapshot_fence==y.snapshot_fence && x.lease_id==y.lease_id && x.lease_fence==y.lease_fence &&
+    x.observation_seq==y.observation_seq && x.expires==y.expires && x.attempt==y.attempt &&
+    same_hash(x.emission,y.emission) && same_hash(x.authority_hash,y.authority_hash) &&
+    same_hash(x.next_authority_hash,y.next_authority_hash) && same_hash(x.config_hash,y.config_hash) &&
+    same_hash(x.receipt_hash,y.receipt_hash) && x.has_hue==y.has_hue &&
+    (!x.has_hue || same_hue(x.hue,y.hue))
+}
+priv fn valid_request(x:Receipt)->bool {
+    x.scope>0 && x.authority_revision>0 && x.authority_revision<9223372036854775807 &&
+    x.config_generation>0 && x.snapshot_revision>0 && x.snapshot_fence>0 &&
+    x.lease_id>0 && x.lease_fence>0 && x.observation_seq>0 && x.attempt>0 && x.expires>0 &&
+    nonzero_hash(x.emission)&&nonzero_hash(x.authority_hash)&&nonzero_hash(x.next_authority_hash)&&
+    nonzero_hash(x.config_hash)&&nonzero_hash(x.receipt_hash)&&
+    !same_hash(x.authority_hash,x.next_authority_hash)&&(!x.has_hue||valid_hue(x.hue,x.expires))
+}
+priv fn current_matches(a:Authority,x:Receipt,post:bool)->bool {
+    let c=a.current
+    let rev=if post {x.authority_revision+1} else {x.authority_revision}
+    let hash=if post {x.next_authority_hash} else {x.authority_hash}
+    a.safe&&!a.cutover&&a.known&&x.now<x.expires&&a.authority_until>x.now&&a.authority_until>=x.expires&&
+    c.scope==x.scope&&c.authority_revision==rev&&same_hash(c.authority_hash,hash)&&
+    c.config_generation==x.config_generation&&same_hash(c.config_hash,x.config_hash)&&
+    same_hash(c.receipt_hash,x.receipt_hash)&&c.snapshot_revision==x.snapshot_revision&&
+    c.snapshot_fence==x.snapshot_fence&&c.lease_id==x.lease_id&&c.lease_fence==x.lease_fence&&
+    c.observation_seq==x.observation_seq&&(!x.has_hue||
+      (c.has_hue&&same_hue(c.hue,x.hue)&&c.hue.policy_until>x.now&&c.hue.observation_expiry>x.now))
+}
+priv fn outcome(a:Authority,j:Journal,result:i32,witness:bool)->Decision {
+    Decision {authority:a.clone(),journal:j.clone(),result:result,witness:witness}
+}
+pub fn consume(a:Authority,j:Journal,x:Receipt)->Decision {
+    if !valid_request(x){return outcome(a,j,3,false)}
+    if j.state!=255 {
+        let o=j.original
+        if o.attempt==x.attempt {
+            if same_receipt(o,x){return outcome(a,j,2,false)}
+            return outcome(a,j,3,false)
+        }
+        if o.scope==x.scope {
+            if same_hash(o.emission,x.emission)||(o.config_generation==x.config_generation&&
+                (o.snapshot_revision==x.snapshot_revision||o.snapshot_fence==x.snapshot_fence||o.observation_seq==x.observation_seq)){
+                return outcome(a,j,3,false)
+            }
+            if j.state==0||j.state==2{return outcome(a,j,4,false)}
+        }
+        // This fixed single-record model cannot retain another history row.
+        // Fail closed rather than overwrite a prior receipt.
+        return outcome(a,j,4,false)
+    }
+    if !x.has_hue || !current_matches(a,x,false) || a.consumed_snapshot>=x.snapshot_revision ||
+        a.consumed_fence>=x.snapshot_fence || a.consumed_observation>=x.observation_seq {
+        return outcome(a,j,4,false)
+    }
+    let next=a.clone()
+    next.current.authority_revision=x.authority_revision+1
+    next.current.authority_hash=x.next_authority_hash
+    next.consumed_snapshot=x.snapshot_revision
+    next.consumed_fence=x.snapshot_fence
+    next.consumed_observation=x.observation_seq
+    outcome(next,Journal {state:0,original:x.clone()},1,true)
+}
+priv fn exact_current(a:Authority,j:Journal,x:Receipt)->bool {
+    valid_request(x)&&x.has_hue&&same_receipt(j.original,x)&&x.now>=j.original.now&&
+    current_matches(a,x,true)&&a.consumed_snapshot==x.snapshot_revision&&
+    a.consumed_fence==x.snapshot_fence&&a.consumed_observation==x.observation_seq
+}
+pub fn claim(a:Authority,j:Journal,x:Receipt,new_witness:bool)->Decision {
+    if !new_witness||j.state!=0||!exact_current(a,j,x){return outcome(a,j,0,false)}
+    // Persistence adapter must durably commit this before any effect.
+    let next=j.clone()
+    next.state=2
+    outcome(a,next,1,true)
+}
+priv fn effect_admit(a:Authority,j:Journal,x:Receipt,claim_witness:bool)->bool {
+    claim_witness&&j.state==2&&exact_current(a,j,x)
+}
+pub fn observe(a:Authority,j:Journal,x:Receipt,r:Readback)->Decision {
+    let h=x.hue
+    if j.state!=2||!exact_current(a,j,x)||!r.present||r.attempt!=x.attempt||
+      r.scope!=x.scope||r.receipt_id!=h.receipt_id||r.pair_epoch!=h.pair_epoch||
+      r.policy_generation!=h.policy_generation||r.controller!=h.controller||r.physical!=h.physical||
+      r.binding!=h.binding||r.observed<=x.observation_seq||r.value!=h.value{
+        return outcome(a,j,0,false)
+    }
+    let next=j.clone()
+    next.state=3
+    outcome(a,next,1,false)
+}
+struct Model { authority:Authority,journal:Journal,readback:Readback,effects:u8,witness:bool,result:i32,consumed:i32 }
+priv fn base_request()->Receipt {
+    Receipt {scope:1,authority_revision:30,config_generation:2,snapshot_revision:11,snapshot_fence:21,
+        lease_id:5,lease_fence:7,observation_seq:101,now:1001,expires:1030,attempt:1,
+        emission:[0xeeeeeeeeeeeeeeee;4],authority_hash:[0xaaaaaaaaaaaaaaaa;4],
+        next_authority_hash:[0xbbbbbbbbbbbbbbbb;4],config_hash:[0xcccccccccccccccc;4],
+        receipt_hash:[0xdddddddddddddddd;4],has_hue:true,
+        hue:HueIntent {receipt_id:77,pair_epoch:7,policy_generation:42,policy_until:1050,
+            controller:11,physical:22,binding:3,registry:3,profile:4,profile_revision:8,
+            intent_seq:11,observation_expiry:1030,op:2,value:1,verified:true}}
+}
+priv fn empty()->Model {
+    let x=base_request()
+    Model {authority:Authority {current:x.clone(),authority_until:1050,consumed_snapshot:10,consumed_fence:20,
+        consumed_observation:100,safe:true,cutover:false,known:true},
+        journal:Journal {state:255,original:x},readback:Readback {present:false,attempt:0,scope:0,
+        receipt_id:0,pair_epoch:0,policy_generation:0,controller:0,physical:0,binding:0,observed:0,value:0},
+        effects:0,witness:false,result:0,consumed:0}
+}
+priv fn model_consume(m:Model,x:Receipt)->Model {
+    let d=consume(m.authority,m.journal,x)
+    let n=m.clone()
+    n.authority=d.authority
+    n.journal=d.journal
+    n.witness=d.witness
+    n.result=d.result
+    n.consumed=d.result
+    n
+}
+priv fn model_observe(m:Model,x:Receipt)->Model {
+    let d=observe(m.authority,m.journal,x,m.readback)
+    let n=m.clone()
+    n.journal=d.journal
+    n.result=d.result
+    n.witness=false
+    n
+}
+// Test-only fake effect model. Faults: 1 lost response,2 unavailable,3 revoke
+// after claim,4 crash after claim,5 crash after fake effect. No actual IO.
+priv fn model_send(m:Model,x:Receipt,fault:u8)->Model {
+    let d=claim(m.authority,m.journal,x,m.witness)
+    let n=m.clone()
+    n.journal=d.journal
+    n.witness=false
+    n.result=0
+    if !d.witness{return n}
+    if fault==4 {n.result=-1;return n}
+    if fault==3 { n.authority.current.hue.pair_epoch=8 }
+    if !effect_admit(n.authority,n.journal,x,d.witness){return n}
+    if fault==2 {n.result=-1;return n}
+    if x.observation_seq==18446744073709551615 {n.result=-1;return n}
+    n.readback=Readback {present:true,attempt:x.attempt,scope:x.scope,receipt_id:x.hue.receipt_id,
+        pair_epoch:x.hue.pair_epoch,policy_generation:x.hue.policy_generation,controller:x.hue.controller,
+        physical:x.hue.physical,binding:x.hue.binding,observed:x.observation_seq+1,value:x.hue.value}
+    n.effects=n.effects+1
+    if fault==1||fault==5 {n.result=-1;return n}
+    model_observe(n,x)
+}
+priv fn setup(mode:u8)->Model {
+    let x=base_request()
+    if mode==0{return empty()}
+    let m=model_consume(empty(),x)
+    if mode==1{return m}
+    if mode==2 {m.witness=false;return m}
+    if mode==3||mode==4{return model_send(m,x,1)}
+    if mode==5{return model_send(m,x,2)}
+    model_send(m,x,0)
+}
+
+// Shared conformance manifest SHA256 29ebb2252f2c947e35088c9944b59bf91ef2f572d2094729a03c4fdbbacf138b
+test "hue_unverified_denied" {
+    let m=setup(0)
+    let x=base_request()
+    x.hue.verified=false
+    m=model_consume(m,x)
+    assert(m.result==3)
+    assert(m.journal.state==255)
+    assert(m.effects==0)
+}
+
+test "hue_repaired_epoch_denied" {
+    let m=setup(0)
+    let x=base_request()
+    x.hue.pair_epoch=8
+    m=model_consume(m,x)
+    assert(m.result==4)
+    assert(m.journal.state==255)
+    assert(m.effects==0)
+}
+
+test "hue_policy_denied" {
+    let m=setup(0)
+    let x=base_request()
+    x.hue.policy_generation=43
+    m=model_consume(m,x)
+    assert(m.result==4)
+    assert(m.journal.state==255)
+    assert(m.effects==0)
+}
+
+test "hue_foreign_resource_denied" {
+    let m=setup(0)
+    let x=base_request()
+    x.hue.physical=23
+    m=model_consume(m,x)
+    assert(m.result==4)
+    assert(m.journal.state==255)
+    assert(m.effects==0)
+}
+
+test "hue_wrong_binding_denied" {
+    let m=setup(0)
+    let x=base_request()
+    x.hue.binding=4
+    m=model_consume(m,x)
+    assert(m.result==4)
+    assert(m.journal.state==255)
+    assert(m.effects==0)
+}
+
+test "hue_wrong_intent_denied" {
+    let m=setup(0)
+    let x=base_request()
+    x.hue.intent_seq=12
+    m=model_consume(m,x)
+    assert(m.result==4)
+    assert(m.journal.state==255)
+    assert(m.effects==0)
+}
+
+test "hue_unsupported_operation_denied" {
+    let m=setup(0)
+    let x=base_request()
+    x.hue.op=3
+    m=model_consume(m,x)
+    assert(m.result==3)
+    assert(m.journal.state==255)
+    assert(m.effects==0)
+}
+
+test "hue_substituted_power_denied" {
+    let m=setup(0)
+    let x=base_request()
+    x.hue.op=1
+    x.hue.value=0
+    m=model_consume(m,x)
+    assert(m.result==4)
+    assert(m.journal.state==255)
+    assert(m.effects==0)
+}
+
+test "hue_exact_intent_atomically_committed" {
+    let m=setup(0)
+    let x=base_request()
+    m=model_consume(m,x)
+    assert(m.result==1)
+    assert(m.journal.state==0)
+    assert(m.effects==0)
+}
+
+test "hue_historical_payload_mismatch_denied" {
+    let m=setup(1)
+    let x=base_request()
+    x.hue.op=1
+    x.hue.value=0
+    m=model_consume(m,x)
+    assert(m.result==3)
+    assert(m.journal.state==0)
+    assert(m.effects==0)
+}
+
+test "hue_dispatch_deadline_substitution_denied" {
+    let m=setup(1)
+    let x=base_request()
+    x.expires=1031
+    m=model_send(m,x,0)
+    assert(m.result==0)
+    assert(m.journal.state==0)
+    assert(m.effects==0)
+}
+
+test "hue_backward_clock_denied" {
+    let m=setup(1)
+    let x=base_request()
+    x.now=1000
+    m=model_send(m,x,0)
+    assert(m.result==0)
+    assert(m.journal.state==0)
+    assert(m.effects==0)
+}
+
+test "hue_exact_expiry_denied" {
+    let m=setup(1)
+    let x=base_request()
+    x.now=1030
+    m=model_send(m,x,0)
+    assert(m.result==0)
+    assert(m.journal.state==0)
+    assert(m.effects==0)
+}
+
+test "hue_revoked_between_admit_and_send" {
+    let m=setup(1)
+    let x=base_request()
+    m.authority.current.hue.pair_epoch=8
+    m=model_send(m,x,0)
+    assert(m.result==0)
+    assert(m.journal.state==0)
+    assert(m.effects==0)
+}
+
+test "hue_historical_never_sends" {
+    let m=setup(2)
+    let x=base_request()
+    m=model_consume(m,x)
+    m=model_send(m,x,0)
+    assert(m.consumed==2)
+    assert(m.result==0)
+    assert(m.journal.state==0)
+    assert(m.effects==0)
+}
+
+test "hue_confirm_only_observed_effect" {
+    let m=setup(0)
+    let x=base_request()
+    m=model_consume(m,x)
+    m=model_send(m,x,0)
+    assert(m.consumed==1)
+    assert(m.result==1)
+    assert(m.journal.state==3)
+    assert(m.effects==1)
+}
+
+test "hue_one_shot_claim" {
+    let m=setup(6)
+    let x=base_request()
+    m.witness=true
+    m=model_send(m,x,0)
+    assert(m.result==0)
+    assert(m.journal.state==3)
+    assert(m.effects==1)
+}
+
+test "hue_explicit_off_exact_readback" {
+    let m=setup(0)
+    let x=base_request()
+    x.hue.op=1
+    x.hue.value=0
+    m.authority.current.hue.op=1
+    m.authority.current.hue.value=0
+    m=model_consume(m,x)
+    m=model_send(m,x,0)
+    assert(m.consumed==1)
+    assert(m.result==1)
+    assert(m.journal.state==3)
+    assert(m.effects==1)
+}
+
+test "hue_lost_response_unknown" {
+    let m=setup(0)
+    let x=base_request()
+    m=model_consume(m,x)
+    m=model_send(m,x,1)
+    assert(m.consumed==1)
+    assert(m.result==-1)
+    assert(m.journal.state==2)
+    assert(m.effects==1)
+}
+
+test "hue_wrong_readback_not_success" {
+    let m=setup(3)
+    let x=base_request()
+    m.readback.value=0
+    m=model_observe(m,x)
+    assert(m.result==0)
+    assert(m.journal.state==2)
+    assert(m.effects==1)
+}
+
+test "hue_stale_readback_not_success" {
+    let m=setup(3)
+    let x=base_request()
+    m.readback.observed=101
+    m=model_observe(m,x)
+    assert(m.result==0)
+    assert(m.journal.state==2)
+    assert(m.effects==1)
+}
+
+test "hue_foreign_readback_not_success" {
+    let m=setup(3)
+    let x=base_request()
+    m.readback.pair_epoch=8
+    m=model_observe(m,x)
+    assert(m.result==0)
+    assert(m.journal.state==2)
+    assert(m.effects==1)
+}
+
+test "hue_exact_readback_resolves_without_replay" {
+    let m=setup(3)
+    let x=base_request()
+    m=model_observe(m,x)
+    assert(m.result==1)
+    assert(m.journal.state==3)
+    assert(m.effects==1)
+}
+
+test "hue_revoked_after_claim_before_effect" {
+    let m=setup(0)
+    let x=base_request()
+    m=model_consume(m,x)
+    m=model_send(m,x,3)
+    assert(m.consumed==1)
+    assert(m.result==0)
+    assert(m.journal.state==2)
+    assert(m.effects==0)
+}
+
+test "hue_unavailable_effect_remains_unknown" {
+    let m=setup(0)
+    let x=base_request()
+    m=model_consume(m,x)
+    m=model_send(m,x,2)
+    assert(m.consumed==1)
+    assert(m.result==-1)
+    assert(m.journal.state==2)
+    assert(m.effects==0)
+}
+
+test "hue_readback_absent_stays_unknown" {
+    let m=setup(5)
+    let x=base_request()
+    m=model_observe(m,x)
+    assert(m.result==0)
+    assert(m.journal.state==2)
+    assert(m.effects==0)
+}
+
+test "hue_newer_attempt_blocked_while_uncertain" {
+    let m=setup(5)
+    let x=base_request()
+    x.attempt=2
+    x.authority_revision=31
+    x.authority_hash=[0xbbbbbbbbbbbbbbbb;4]
+    x.next_authority_hash=[0xaaaaaaaaaaaaaaaa;4]
+    x.emission=[0xcccccccccccccccc;4]
+    x.receipt_hash=[0xeeeeeeeeeeeeeeee;4]
+    x.snapshot_revision=12
+    x.snapshot_fence=22
+    x.observation_seq=102
+    x.hue.receipt_id=78
+    x.hue.intent_seq=12
+    m.authority.current.receipt_hash=[0xeeeeeeeeeeeeeeee;4]
+    m.authority.current.snapshot_revision=12
+    m.authority.current.snapshot_fence=22
+    m.authority.current.observation_seq=102
+    m.authority.current.hue.receipt_id=78
+    m.authority.current.hue.intent_seq=12
+    m=model_consume(m,x)
+    assert(m.result==4)
+    assert(m.journal.state==2)
+    assert(m.effects==0)
+}
+
+test "hue_plain_consumption_cannot_bypass_uncertain_scope" {
+    let m=setup(5)
+    let x=base_request()
+    x.attempt=2
+    x.authority_revision=31
+    x.authority_hash=[0xbbbbbbbbbbbbbbbb;4]
+    x.next_authority_hash=[0xaaaaaaaaaaaaaaaa;4]
+    x.emission=[0xcccccccccccccccc;4]
+    x.receipt_hash=[0xeeeeeeeeeeeeeeee;4]
+    x.snapshot_revision=12
+    x.snapshot_fence=22
+    x.observation_seq=102
+    x.hue.receipt_id=78
+    x.hue.intent_seq=12
+    x.has_hue=false
+    m.authority.current.receipt_hash=[0xeeeeeeeeeeeeeeee;4]
+    m.authority.current.snapshot_revision=12
+    m.authority.current.snapshot_fence=22
+    m.authority.current.observation_seq=102
+    m.authority.current.hue.receipt_id=78
+    m.authority.current.hue.intent_seq=12
+    m=model_consume(m,x)
+    assert(m.result==4)
+    assert(m.journal.state==2)
+    assert(m.effects==0)
+}
+
+test "hue_crash_after_admit_before_claim_no_replay" {
+    let m=setup(0)
+    let x=base_request()
+    m=model_consume(m,x)
+    m.witness=false
+    m=model_consume(m,x)
+    m=model_send(m,x,0)
+    m=model_observe(m,x)
+    assert(m.result==0)
+    assert(m.consumed==2)
+    assert(m.result==0)
+    assert(m.journal.state==0)
+    assert(m.effects==0)
+}
+
+test "hue_crash_after_claim_before_effect_no_replay" {
+    let m=setup(0)
+    let x=base_request()
+    m=model_consume(m,x)
+    m=model_send(m,x,4)
+    m.witness=false
+    m=model_consume(m,x)
+    m=model_send(m,x,0)
+    m=model_observe(m,x)
+    assert(m.result==0)
+    assert(m.consumed==2)
+    assert(m.result==0)
+    assert(m.journal.state==2)
+    assert(m.effects==0)
+}
+
+test "hue_crash_after_fake_effect_no_replay" {
+    let m=setup(0)
+    let x=base_request()
+    m=model_consume(m,x)
+    m=model_send(m,x,5)
+    m.witness=false
+    m=model_consume(m,x)
+    m=model_send(m,x,0)
+    assert(m.consumed==2)
+    assert(m.result==0)
+    assert(m.journal.state==2)
+    assert(m.effects==1)
+}
+
+test "hue_restart_observes_exact_effect_only" {
+    let m=setup(4)
+    let x=base_request()
+    m=model_observe(m,x)
+    assert(m.result==1)
+    assert(m.journal.state==3)
+    assert(m.effects==1)
+}

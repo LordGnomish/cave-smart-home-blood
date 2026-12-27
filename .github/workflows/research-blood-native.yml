@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [compiler-smoke, application-native, protect-fixture-native]
+        lane: [compiler-smoke, application-native, protect-fixture-native, hue-dispatch-native]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -53,6 +53,46 @@ jobs:
             "$blood" --version
             sha256sum "$blood"
           } | tee "$evidence/identity.txt"
+          if [ "$LANE" = hue-dispatch-native ]; then
+            # Pure policy only: isolate the independent package from the root workspace.
+            # No device/provider libraries, external configuration, build or execution.
+            export BLOOD_NO_VERDICT_CACHE=1
+            policy="$GITHUB_WORKSPACE/research/hue-dispatch-policy"
+            fixture="$GITHUB_WORKSPACE/fixtures/hue-dispatch-policy-v1.json"
+            test -f "$policy/package.blood" && test -f "$policy/main.blood" && test -f "$policy/README.md" && test -f "$fixture"
+            printf '%s  %s\n' 29ebb2252f2c947e35088c9944b59bf91ef2f572d2094729a03c4fdbbacf138b "$fixture" | sha256sum --check | tee "$evidence/hue-dispatch-fixture-check.txt"
+            sha256sum "$policy/"{package.blood,main.blood,README.md} "$fixture" | tee "$evidence/hue-dispatch-inputs.sha256"
+            mkdir -p "$tmp/hue-dispatch-policy"
+            cp "$policy/"{main.blood,package.blood} "$tmp/hue-dispatch-policy/"
+            cd "$tmp/hue-dispatch-policy"
+            "$blood" pkg lock
+            "$blood" check --all-errors 2>&1 | tee "$evidence/hue-dispatch-check.txt"
+            grep -Fxq 'ok: check' "$evidence/hue-dispatch-check.txt"
+            "$blood" lint 2>&1 | tee "$evidence/hue-dispatch-lint.txt"
+            grep -Fxq 'ok: 0 lint findings' "$evidence/hue-dispatch-lint.txt"
+            "$blood" test main.blood --list 2>&1 | tee "$evidence/hue-dispatch-discovery.txt"
+            python3 - "$fixture" "$evidence/hue-dispatch-discovery.txt" <<'PY'
+          import json,pathlib,re,sys
+          fixture=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          expected=sorted(case['name'] for case in fixture['cases'])
+          if fixture['schema']!=1 or len(expected)!=32 or len(set(expected))!=32:
+              raise SystemExit('Hue dispatch fixture invalid')
+          data=pathlib.Path(sys.argv[2]).read_text()
+          names=re.findall(r'(?m)^hue_dispatch_policy\.([a-z0-9_]+) \(depth 0, Direct\) native$',data)
+          if names!=expected or len(re.findall(r'(?m)^ok listed=32 picked=32 executed=0 passed=0 failed=0 skipped=0 refused=0\s*$',data))!=1:
+              raise SystemExit('Hue dispatch discovery mismatch')
+          PY
+            "$blood" test main.blood --engine native 2>&1 | tee "$evidence/hue-dispatch-native-tests.txt"
+            python3 - "$evidence/hue-dispatch-native-tests.txt" <<'PY'
+          import pathlib,re,sys
+          data=pathlib.Path(sys.argv[1]).read_text()
+          rows=re.findall(r'(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$',data)
+          if len(rows)!=1 or tuple(map(int,rows[0]))!=(0,32,32,32,0,0,0):
+              raise SystemExit('Hue dispatch native execution mismatch')
+          PY
+            # No provider, device, persistence or executable runtime claim.
+            exit 0
+          fi
           if [ "$LANE" = protect-fixture-native ]; then
             cd "$GITHUB_WORKSPACE/research/protect-fixture"
             test -f package.blood && test -f main.blood && test -f conformance.py && test -f contract.json && test -f fixtures.json && test -f README.md
