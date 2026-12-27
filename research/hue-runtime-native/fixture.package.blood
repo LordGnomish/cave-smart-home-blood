@@ -1,0 +1,15 @@
+Package {
+    name: "hue_runtime_probe",
+    src: ".",
+    entry: "hue_runtime_probe.main",
+    toolchain: "0.0.23",
+    caps: [.Stdio],
+    test_caps: [],
+    ffi: Ffi {
+        symbols: ["cave_hue_runtime_read_packed"],
+        linux: Link {
+            c_sources: ["hue_native_fixture_link.c","hue_binding.c","hue_app_key.c","hue_wire.c"],
+            libs: ["curl","ssl","crypto","jansson","m"]
+        }
+    }
+}

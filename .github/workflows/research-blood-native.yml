@@ -65,7 +65,7 @@ jobs:
               exit 1
             fi
             sudo apt-get update -q
-            sudo apt-get install -y --no-install-recommends libjansson-dev
+            sudo apt-get install -y --no-install-recommends libjansson-dev libcurl4-openssl-dev libssl-dev
             "$blood" pkg lock
             expected=$(cat expected-native-tests.txt)
             [[ "$expected" =~ ^[1-9][0-9]*$ ]]
@@ -106,6 +106,21 @@ jobs:
             python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(1,1,1,0,0,0),rows' "$evidence/hue-wire-native-tests.txt"
             python3 scripts/check_hue_wire_ffi.py "$evidence/hue-wire-probe" "$evidence/program" | tee "$evidence/hue-wire-gate-tests.txt"
             python3 scripts/check_hue_wire_room_client.py blood "$evidence/hue-wire-probe" "$evidence/program" | tee "$evidence/hue-wire-room-client.txt"
+            for variant in production fixture; do
+              rd="$tmp/runtime-$variant"
+              mkdir -p "$rd"
+              cp research/hue_direct/hue_{binding,acquire,app_key,direct,wire,runtime_read}.c "$rd/"
+              cp research/hue_direct/hue_{binding,acquire,app_key,wire,runtime_read}.h "$rd/"
+              cp research/hue_direct/hue_native_fixture_link.c "$rd/"
+              cp research/hue-runtime-native/main.blood "$rd/main.blood"
+              cp "research/hue-runtime-native/$variant.package.blood" "$rd/package.blood"
+              (cd "$rd"; "$blood" check; "$blood" lint; "$blood" build hue_runtime_probe.main --release -o "$evidence/hue-runtime-$variant")
+              sha256sum "$evidence/hue-runtime-$variant" | tee "$evidence/hue-runtime-$variant.sha256"
+            done
+            # Production native binary sees no actual configuration here; must be unknown.
+            test "$("$evidence/hue-runtime-production")" = '{"reported_power_class":0,"brightness_usable":false,"mode":"read_only"}'
+            if nm "$evidence/hue-runtime-production" | grep -Eq 'cave_hue_runtime_fixture_packed|cave_hue_http_fixture'; then exit 1; fi
+            python3 research/hue_direct/test_hue_chain.py "$evidence/hue-runtime-fixture" --native-runtime | tee "$evidence/hue-runtime-native-chain.txt"
             python3 scripts/check_judo_shadow_cli.py "$evidence/program" judo | tee "$evidence/judo-cli-tests.txt"
             python3 scripts/check_zehnder_shadow_cli.py "$evidence/program" zehnder | tee "$evidence/zehnder-cli-tests.txt"
             python3 scripts/check_zehnder_wire_cli.py "$evidence/program" zehnder-wire | tee "$evidence/zehnder-wire-cli-tests.txt"

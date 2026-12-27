@@ -1,0 +1,36 @@
+namespace hue_runtime_probe
+pub extern service RuntimeRead {
+    fn packed(dirfd:u32)->u64 = "cave_hue_runtime_read_packed";
+}
+// Same canonical policy as core; differential fixture acceptance compares both.
+priv fn power_class(valid:bool, connected:bool, fresh:bool, identity:bool, present:bool, on:bool)->u8 {
+    if !valid || !connected || !fresh || !identity || !present { return 0 }
+    if on { return 2 }
+    return 1
+}
+pub fn main()->u8 needs {std.sys.Stdio} {
+    try {
+        provide {RuntimeRead} {
+            let raw=RuntimeRead.packed(3u32)
+            let low=raw%256u64
+            let bp=raw/256u64
+            let valid=low%2u64==1u64
+            let connected=low/2u64%2u64==1u64
+            let present=low/4u64%2u64==1u64
+            let on=low/8u64%2u64==1u64
+            let dimmable=low/16u64%2u64==1u64
+            let bright=low/32u64%2u64==1u64
+            if low>=64u64 || bp>10000u64 || (!present && on) || (!bright && bp!=0u64) || (!dimmable && bright) || !valid || !connected {
+                std.sys.Stdio.write_out("{\"reported_power_class\":0,\"brightness_usable\":false,\"mode\":\"read_only\"}\n")?
+                return 0
+            }
+            let power=power_class(valid,connected,valid,valid,present,on)
+            if power!=0 && dimmable && bright {
+                std.sys.Stdio.write_out("{\"reported_power_class\":${power},\"brightness_usable\":true,\"brightness_bp\":${bp},\"mode\":\"read_only\"}\n")?
+            } else {
+                std.sys.Stdio.write_out("{\"reported_power_class\":${power},\"brightness_usable\":false,\"mode\":\"read_only\"}\n")?
+            }
+        }
+        0
+    } catch { std.sys.IoError {..} => 3, }
+}
