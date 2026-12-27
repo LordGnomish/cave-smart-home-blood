@@ -106,6 +106,7 @@ jobs:
             python3 scripts/check_snapshot_sqlite_reference.py 2>&1 | tee "$evidence/snapshot-sqlite-reference.txt"
             python3 scripts/check_config_wire_reference.py 2>&1 | tee "$evidence/config-wire-reference.txt"
             python3 scripts/check_config_wire_cli.py "$evidence/program" cfg-wire | tee "$evidence/config-wire-cli-tests.txt"
+            python3 scripts/check_config_mcp.py "$evidence/program" | tee "$evidence/config-mcp-tests.txt"
           fi
       - name: Preserve research evidence
         if: always()

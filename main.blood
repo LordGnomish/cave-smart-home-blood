@@ -423,6 +423,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     if mode == "zehnder" { return run_zehnder_shadow() }
     if mode == "zehnder-wire" { return run_zehnder_wire_shadow() }
     if mode == "cfg-wire" { return run_cfg_wire_shadow() }
+    if mode == "mcp" {
+        if std.sys.Env.arg(1u64) is .Some(_) {return 2}
+        return run_config_mcp()
+    }
     let .Some(owned) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(fresh) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
@@ -6208,41 +6212,46 @@ assert z.code==5 && z.expected_authority_revision==0 && z.expires==0
      if buffer[0]!=67 || buffer[1]!=65 || buffer[2]!=86 || buffer[3]!=69 || buffer[4]!=67 || buffer[5]!=70 || buffer[6]!=71 || buffer[7]!=49 {return cfg_deny(10)}
      return cfg_digest_admit(buffer,len,expected,previous,registry,true,true)
  }
- priv fn run_cfg_wire_shadow()->u8 needs {std.sys.Env,std.sys.Stdio} {
-     let .Some(wire)=std.sys.Env.arg(1u64) else {return 2}
-     let .Some(hash)=std.sys.Env.arg(2u64) else {return 2}
-     let .Some(p)=std.sys.Env.arg(3u64) else {return 2}
-     let .Some(r)=std.sys.Env.arg(4u64) else {return 2}
-     if std.sys.Env.arg(5u64) is .Some(_) {return 2}
-     if wire.len()>2128 || wire.len()%2!=0 || hash.len()!=64 {return 2}
-     let .Some(previous)=cfg_cli_number(p) else {return 2}
-     let .Some(registry)=cfg_cli_number(r) else {return 2}
+ priv fn cfg_parse_input(wire:str,hash:str,p:str,r:str)->Option<CfgVerdict> {
+     if wire.len()>2128 || wire.len()%2!=0 || hash.len()!=64 {return .None}
+     let .Some(previous)=cfg_cli_number(p) else {return .None}
+     let .Some(registry)=cfg_cli_number(r) else {return .None}
      let buffer=[0u8;1064]
      let expected=[0u8;32]
      let i=0u64
      while i<1064u64 && i<wire.len()/2 {
-        let .Some(a)=cfg_cli_nibble(wire.byte(i*2)) else {return 2}
-        let .Some(b)=cfg_cli_nibble(wire.byte(i*2+1)) else {return 2}
+        let .Some(a)=cfg_cli_nibble(wire.byte(i*2)) else {return .None}
+        let .Some(b)=cfg_cli_nibble(wire.byte(i*2+1)) else {return .None}
         buffer[i]=(a<<4)|b
         i+=1u64
      }
      let j=0u64
      while j<32u64 {
-        let .Some(a)=cfg_cli_nibble(hash.byte(j*2)) else {return 2}
-        let .Some(b)=cfg_cli_nibble(hash.byte(j*2+1)) else {return 2}
+        let .Some(a)=cfg_cli_nibble(hash.byte(j*2)) else {return .None}
+        let .Some(b)=cfg_cli_nibble(hash.byte(j*2+1)) else {return .None}
         expected[j]=(a<<4)|b
         j+=1u64
      }
-     let v=cfg_cli_project(buffer,wire.len()/2,expected,previous,registry)
-     let code=v.code
-     let generation=v.generation
-     let count=v.count
+     return .Some(cfg_cli_project(buffer,wire.len()/2,expected,previous,registry))
+}
+priv fn cfg_result_text(v:CfgVerdict)->str {
+    let code=v.code
+    let generation=v.generation
+    let count=v.count
+    return "{\"code\":${code},\"generation\":${generation},\"count\":${count},\"trusted\":false,\"mode\":\"synthetic_config_digest_only\"}"
+}
+priv fn run_cfg_wire_shadow()->u8 needs {std.sys.Env,std.sys.Stdio} {
+     let .Some(wire)=std.sys.Env.arg(1u64) else {return 2}
+     let .Some(hash)=std.sys.Env.arg(2u64) else {return 2}
+     let .Some(p)=std.sys.Env.arg(3u64) else {return 2}
+     let .Some(r)=std.sys.Env.arg(4u64) else {return 2}
+     if std.sys.Env.arg(5u64) is .Some(_) {return 2}
+     let .Some(v)=cfg_parse_input(wire,hash,p,r) else {return 2}
      try {
-        std.sys.Stdio.write_out("{\"code\":${code},\"generation\":${generation},\"count\":${count},\"trusted\":false,\"mode\":\"synthetic_config_digest_only\"}\n")?
+        std.sys.Stdio.write_out(cfg_result_text(v))?
+        std.sys.Stdio.write_out("\n")?
         0
-     } catch {
-        std.sys.IoError { .. } => 3,
-     }
+     } catch {std.sys.IoError { .. }=>3}
  }
 
 test "cfg select first" {
@@ -6779,4 +6788,40 @@ x.manual=true
 let b=runtime_config_fixture(5,1,22,100)
 let p=runtime_ventilation_config(r,b,1,leased,c,e,x)
 assert p.status==18 && p.domain_status==2 && p.op==0 && p.physical==0 && p.loop_id==0 && p.expires==0
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ConfigWireArgs {pub wire_hex:str,pub sha256:str,pub previous:str,pub registry:str}
+// Native first-party SDK, bounded stdio, synthetic read-only tool only. No actual config trust, network or file capability.
+priv fn run_config_mcp()->u8 needs {std.sys.Stdio} {
+    try {
+        let schema=mcp.Schema.parse(r#"{"type":"object","properties":{"wire_hex":{"type":"string","maxLength":2128,"pattern":"^[0-9a-f]*$"},"sha256":{"type":"string","minLength":64,"maxLength":64,"pattern":"^[0-9a-f]{64}$"},"previous":{"type":"string","maxLength":20,"pattern":"^(0|[1-9][0-9]*)$"},"registry":{"type":"string","maxLength":20,"pattern":"^(0|[1-9][0-9]*)$"}},"required":["wire_hex","sha256","previous","registry"],"additionalProperties":false}"#)?
+        let tool=mcp.Tool.new("config_wire_check","Check a synthetic config envelope and supplied digest; no authority or activation",move schema)
+        let tool=mcp.Tool.with_annotations(move tool,mcp.Tool.Annotations {read_only_hint:.Some(true),destructive_hint:.Some(false),idempotent_hint:.Some(true),open_world_hint:.Some(false)})
+        let catalog=mcp.Catalog.new(tools:[move tool])?
+        let config=mcp.Session.Config {max_message_bytes:4096u64,..mcp.Session.Config.new("cave-config-research","0.1.0")}
+        let session=mcp.Session.new(move config,move catalog)?
+        let runner=mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) {
+            match move event {
+                .CallTool(call)=>{
+                    let out=if call.name!="config_wire_check" {mcp.Tool.Result.error("unknown synthetic tool")} else {
+                        match try call.decode<ConfigWireArgs>() {
+                            .Ok(args)=>{
+                                match cfg_parse_input(args.wire_hex,args.sha256,args.previous,args.registry) {
+                                    .Some(v)=>mcp.Tool.Result.text(cfg_result_text(v)),
+                                    .None=>mcp.Tool.Result.error("invalid synthetic config arguments"),
+                                }
+                            },
+                            .Err(_)=>mcp.Tool.Result.error("invalid synthetic config arguments"),
+                        }
+                    }
+                    let _=session.reply_tool(call.id,move out)
+                },
+                _=>(),
+            }
+        }
+        0
+    } catch {mcp.Error { .. }=>1,mcp.stdio.Error { .. }=>1}
 }
