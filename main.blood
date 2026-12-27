@@ -11280,5 +11280,23 @@ priv fn run_room_client() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         return try { std.sys.Stdio.write_out("{\"api_version\":\"cave-client-contract-v1\",\"snapshot_id\":\"room-projection-6\",\"site_id\":\"site-1\",\"mode\":\"room\",\"room_id\":\"room-1\",\"observed_at\":\"2026-01-01T00:00:00Z\",\"captured_at\":\"2026-01-01T00:00:02Z\",\"ttl_seconds\":600,\"source\":\"live\",\"cache_state\":\"fresh\",\"read_only\":true,\"write_policy\":\"deny_all\",\"authorization\":{\"server_asserted\":true},\"capabilities\":[{\"id\":\"cap-temperature\",\"capability\":\"temperature\",\"availability\":\"missing\",\"value_type\":\"number\",\"unit\":\"Cel\",\"reason\":\"expired\"}]}\n")?
             0 } catch { std.sys.IoError { .. } => 3, }
     }
+    if n == 7 {
+        let power=hue_power_class(true, true, true, true, true, true)
+        if power != 2 { return 3 }
+        return try { std.sys.Stdio.write_out("{\"api_version\":\"cave-client-contract-v1\",\"snapshot_id\":\"room-projection-7\",\"site_id\":\"site-1\",\"mode\":\"room\",\"room_id\":\"room-1\",\"observed_at\":\"2026-01-01T00:05:00Z\",\"captured_at\":\"2026-01-01T00:05:02Z\",\"ttl_seconds\":600,\"source\":\"live\",\"cache_state\":\"fresh\",\"read_only\":true,\"write_policy\":\"deny_all\",\"authorization\":{\"server_asserted\":true},\"capabilities\":[{\"id\":\"cap-light\",\"capability\":\"light\",\"availability\":\"measured\",\"value_type\":\"boolean\",\"unit\":\"1\",\"reason\":null,\"value\":true}]}\n")?
+            0 } catch { std.sys.IoError { .. } => 3, }
+    }
+    if n == 8 {
+        let power=hue_power_class(true, true, true, true, true, false)
+        if power != 1 { return 3 }
+        return try { std.sys.Stdio.write_out("{\"api_version\":\"cave-client-contract-v1\",\"snapshot_id\":\"room-projection-8\",\"site_id\":\"site-1\",\"mode\":\"room\",\"room_id\":\"room-1\",\"observed_at\":\"2026-01-01T00:05:00Z\",\"captured_at\":\"2026-01-01T00:05:02Z\",\"ttl_seconds\":600,\"source\":\"live\",\"cache_state\":\"fresh\",\"read_only\":true,\"write_policy\":\"deny_all\",\"authorization\":{\"server_asserted\":true},\"capabilities\":[{\"id\":\"cap-light\",\"capability\":\"light\",\"availability\":\"measured\",\"value_type\":\"boolean\",\"unit\":\"1\",\"reason\":null,\"value\":false}]}\n")?
+            0 } catch { std.sys.IoError { .. } => 3, }
+    }
+    if n == 9 {
+        let power=hue_power_class(true, true, true, false, true, true)
+        if power != 0 { return 3 }
+        return try { std.sys.Stdio.write_out("{\"api_version\":\"cave-client-contract-v1\",\"snapshot_id\":\"room-projection-9\",\"site_id\":\"site-1\",\"mode\":\"room\",\"room_id\":\"room-1\",\"observed_at\":\"2026-01-01T00:05:00Z\",\"captured_at\":\"2026-01-01T00:05:02Z\",\"ttl_seconds\":600,\"source\":\"live\",\"cache_state\":\"fresh\",\"read_only\":true,\"write_policy\":\"deny_all\",\"authorization\":{\"server_asserted\":true},\"capabilities\":[{\"id\":\"cap-light\",\"capability\":\"light\",\"availability\":\"missing\",\"value_type\":\"boolean\",\"unit\":\"1\",\"reason\":\"not reported\"}]}\n")?
+            0 } catch { std.sys.IoError { .. } => 3, }
+    }
     return 2
 }
