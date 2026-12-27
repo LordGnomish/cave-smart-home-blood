@@ -5213,3 +5213,201 @@ x.expected_profile=9
 let v=runtime_lighting(r,a,leased,c,e,x)
 assert v.status==17 && v.domain_status==0 && v.op==0 && v.kind==0 && v.loop_id==0 && v.expires==0 && v.lease==0 && v.snapshot_revision==0
 }
+
+ // Research only: pinned pre-alpha unaudited Blood std.crypto SHA256 and constant-time compare.
+ // expected digest is externally authenticated; one by-value immutable buffer feeds digest and decoding.
+ priv fn cfg_digest_admit(buffer:[u8;1064],actual_len:u64,expected:[u8;32],expected_previous:u64,expected_registry:u64,manifest_verified:bool,checkpoint_verified:bool)->CfgVerdict {
+     if !manifest_verified || !checkpoint_verified {return cfg_deny(1)}
+     if actual_len<104 || actual_len>1064 {return cfg_deny(10)}
+     if (actual_len-40)%64!=0 {return cfg_deny(10)}
+     let count=(buffer[10].to_u16()) | (buffer[11].to_u16()<<8)
+     if count==0 || count>16 || actual_len!=40+count.to_u64()*64 {return cfg_deny(10)}
+     let i=actual_len
+     while i<1064u64 {
+         if buffer[i]!=0 {return cfg_deny(10)}
+         i+=1u64
+     }
+     let actual=std.crypto.sha256(buffer[0u64..actual_len])
+     if !std.crypto.ct_eq_fixed(actual,expected) {return cfg_deny(11)}
+     let h=[0u8;40]
+     let raw=[[0u8;64];16]
+     let j=0u64
+     while j<40u64 {h[j]=buffer[j]
+         j+=1u64}
+     let row=0u64
+     while row<count.to_u64() && row<16u64 {
+         let k=0u64
+         while k<64u64 {
+             raw[row][k]=buffer[40u64+row*64u64+k]
+             k+=1u64
+         }
+         row+=1u64
+     }
+     return cfg_wire(h,raw,actual_len,expected_previous,expected_registry,manifest_verified,checkpoint_verified)
+ }
+ priv fn cfg_digest_fixture(count:u8)->[u8;1064] {
+     let buf=[0u8;1064]
+     let h=cfg_wire_header()
+     let i=0u64
+     while i<40u64 {buf[i]=h[i]
+         i+=1u64}
+     buf[10]=count
+     let rows=cfg_wire_rows()
+     let row=0u64
+     while row<count.to_u64() && row<16u64 {
+         let j=0u64
+         while j<64u64 {
+             let source=if count==16 {0u64} else {row}
+             buf[40u64+row*64u64+j]=rows[source][j]
+             j+=1u64
+         }
+         if count==16 {
+             buf[40u64+row*64u64]=(row+1u64).to_u8()
+             buf[56u64+row*64u64]=(row+20u64).to_u8()
+             buf[80u64+row*64u64]=(row+30u64).to_u8()
+         }
+         row+=1u64
+     }
+     return buf
+ }
+ priv fn cfg_digest_one()->[u8;32] {return [94,23,44,10,106,80,228,47,236,239,169,72,146,17,145,218,248,57,86,68,113,202,160,159,0,254,247,238,201,220,92,111]}
+ priv fn cfg_digest_two()->[u8;32] {return [58,181,246,79,53,253,99,114,16,135,166,124,193,190,117,108,35,247,155,23,127,3,118,20,24,243,217,203,137,202,158,22]}
+ priv fn cfg_digest_max()->[u8;32] {return [231,18,38,61,30,137,104,104,70,10,196,249,124,244,205,135,161,33,173,78,24,238,108,240,153,243,27,108,179,31,129,124]}
+ 
+test "cfg digest one" {
+let buffer=cfg_digest_fixture(1)
+
+let r=cfg_digest_admit(buffer,104,cfg_digest_one(),7,90,true,true)
+assert r.code==0 && r.generation==8 && r.count==1
+}
+
+test "cfg digest two" {
+let buffer=cfg_digest_fixture(2)
+
+let r=cfg_digest_admit(buffer,168,cfg_digest_two(),7,90,true,true)
+assert r.code==0 && r.generation==8 && r.count==2
+}
+
+test "cfg digest maximum" {
+let buffer=cfg_digest_fixture(16)
+
+let r=cfg_digest_admit(buffer,1064,cfg_digest_max(),7,90,true,true)
+assert r.code==0 && r.generation==8 && r.count==16
+}
+
+test "cfg digest zero_length" {
+let buffer=cfg_digest_fixture(1)
+
+let r=cfg_digest_admit(buffer,0,cfg_digest_one(),7,90,true,true)
+assert r.code==10 && r.generation==0 && r.count==0
+}
+
+test "cfg digest truncated" {
+let buffer=cfg_digest_fixture(1)
+
+let r=cfg_digest_admit(buffer,103,cfg_digest_one(),7,90,true,true)
+assert r.code==10 && r.generation==0 && r.count==0
+}
+
+test "cfg digest extra_byte" {
+let buffer=cfg_digest_fixture(1)
+
+let r=cfg_digest_admit(buffer,105,cfg_digest_one(),7,90,true,true)
+assert r.code==10 && r.generation==0 && r.count==0
+}
+
+test "cfg digest oversized" {
+let buffer=cfg_digest_fixture(16)
+
+let r=cfg_digest_admit(buffer,1065,cfg_digest_max(),7,90,true,true)
+assert r.code==10 && r.generation==0 && r.count==0
+}
+
+test "cfg digest zero_count" {
+let buffer=cfg_digest_fixture(1)
+buffer[10]=0
+
+let r=cfg_digest_admit(buffer,104,cfg_digest_one(),7,90,true,true)
+assert r.code==10 && r.generation==0 && r.count==0
+}
+
+test "cfg digest count_mismatch" {
+let buffer=cfg_digest_fixture(1)
+buffer[10]=2
+
+let r=cfg_digest_admit(buffer,104,cfg_digest_one(),7,90,true,true)
+assert r.code==10 && r.generation==0 && r.count==0
+}
+
+test "cfg digest count_hi" {
+let buffer=cfg_digest_fixture(1)
+buffer[11]=1
+
+let r=cfg_digest_admit(buffer,104,cfg_digest_one(),7,90,true,true)
+assert r.code==10 && r.generation==0 && r.count==0
+}
+
+test "cfg digest trailing_hidden" {
+let buffer=cfg_digest_fixture(1)
+buffer[104]=1
+
+let r=cfg_digest_admit(buffer,104,cfg_digest_one(),7,90,true,true)
+assert r.code==10 && r.generation==0 && r.count==0
+}
+
+test "cfg digest wrong_digest" {
+let buffer=cfg_digest_fixture(1)
+
+let r=cfg_digest_admit(buffer,104,cfg_digest_two(),7,90,true,true)
+assert r.code==11 && r.generation==0 && r.count==0
+}
+
+test "cfg digest wrong_bytes" {
+let buffer=cfg_digest_fixture(2)
+buffer[56]=21
+
+let r=cfg_digest_admit(buffer,168,cfg_digest_two(),7,90,true,true)
+assert r.code==11 && r.generation==0 && r.count==0
+}
+
+test "cfg digest semantic_alias_recomputed" {
+let buffer=cfg_digest_fixture(2)
+buffer[120]=20
+
+let r=cfg_digest_admit(buffer,168,std.crypto.sha256(buffer[0u64..168u64]),7,90,true,true)
+assert r.code==7 && r.generation==0 && r.count==0
+}
+
+test "cfg digest magic_recomputed" {
+let buffer=cfg_digest_fixture(1)
+buffer[0]=0
+
+let r=cfg_digest_admit(buffer,104,std.crypto.sha256(buffer[0u64..104u64]),7,90,true,true)
+assert r.code==10 && r.generation==0 && r.count==0
+}
+
+test "cfg digest unverified" {
+let buffer=cfg_digest_fixture(1)
+
+let r=cfg_digest_admit(buffer,104,cfg_digest_one(),7,90,false,true)
+assert r.code==1 && r.generation==0 && r.count==0
+}
+
+test "cfg digest checkpoint_unverified" {
+let buffer=cfg_digest_fixture(1)
+
+let r=cfg_digest_admit(buffer,104,cfg_digest_one(),7,90,true,false)
+assert r.code==1 && r.generation==0 && r.count==0
+}
+
+test "cfg digest all single byte mutations" {
+let buffer=cfg_digest_fixture(2)
+let i=0u64
+while i<168u64 {
+    let changed=buffer
+    changed[i]=changed[i]^1u8
+    let r=cfg_digest_admit(changed,168,cfg_digest_two(),7,90,true,true)
+    assert r.code!=0 && r.generation==0 && r.count==0
+    i+=1u64
+}
+}
