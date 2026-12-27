@@ -2408,3 +2408,591 @@ test "receipt later_current_replay" {
     e.current.revision=12
     assert snapshot_receipt(1,c,e)==7
 }
+
+// Generic synthetic lighting intent; no vendor API schema or device I/O. Power and retained brightness are independent. At most one inert proposal; after any power-off or setting preload, require a new verified snapshot before considering the next step. Never infer power from brightness, never turn on to fix retained settings, never match resources by label. The authenticated registry, live device state, writer lease and actual apply gate are external; booleans are synthetic evidence only.
+// last_intent_seq is the last fully reconciled intent; each individual step must independently fence and consume its observation sequence. A later step for the same uncompleted intent needs a new verified snapshot. This gate itself never consumes or applies an intent.
+@derive(Copy)
+struct LightingInput {expected_controller:u64,expected_resource:u64,expected_binding:u64,controller:u64,resource:u64,binding:u64,expected_profile:u64,profile:u64,expected_lease:u64,lease:u64,observation_seq:u64,last_observation_seq:u64,intent_seq:u64,last_intent_seq:u64,now:u64,capture:u64,ttl:u64,verified:bool,lease_verified:bool,reachable:bool,enabled:bool,safety_hold:bool,hold:bool,scene:bool,transition:bool,manual:bool,manual_policy:u8,manual_grace_done:bool,power:u8,want_power:u8,level_mode:u8,level_supported:bool,level_known:bool,level:u16,want_level:u16,min_level:u16,max_level:u16,ct_mode:u8,ct_supported:bool,ct_known:bool,ct:u16,want_ct:u16,min_ct:u16,max_ct:u16,off_adjust:bool}
+@derive(Copy)
+struct LightingProposal {status:u8,op:u8,value:u16,controller:u64,resource:u64,binding:u64,profile:u64,lease:u64,observation_seq:u64,intent_seq:u64}
+priv fn empty_light(status:u8)->LightingProposal {return LightingProposal {status:status,op:0,value:0,controller:0,resource:0,binding:0,profile:0,lease:0,observation_seq:0,intent_seq:0}}
+priv fn light_proposal(x:LightingInput,op:u8,value:u16)->LightingProposal {return LightingProposal {status:1,op:op,value:value,controller:x.controller,resource:x.resource,binding:x.binding,profile:x.profile,lease:x.lease,observation_seq:x.observation_seq,intent_seq:x.intent_seq}}
+priv fn lighting_intent(x:LightingInput)->LightingProposal {
+    if !x.enabled || x.safety_hold || x.hold || x.scene || x.transition {return empty_light(2)}
+    if x.manual_policy==0 || x.manual_policy>3 || x.expected_controller==0 || x.expected_resource==0 || x.expected_binding==0 || x.expected_profile==0 || x.expected_lease==0 || x.ttl==0 {return empty_light(3)}
+    if x.manual && (x.manual_policy!=1 || !x.manual_grace_done) {return empty_light(2)}
+    if !x.verified || !x.lease_verified || !x.reachable || x.controller!=x.expected_controller || x.resource!=x.expected_resource || x.binding!=x.expected_binding || x.profile!=x.expected_profile || x.lease!=x.expected_lease {return empty_light(6)}
+    if x.observation_seq<=x.last_observation_seq || x.intent_seq<=x.last_intent_seq || x.capture>x.now {return empty_light(4)}
+    let age=x.now-x.capture
+    if age>=x.ttl {return empty_light(4)}
+    if x.want_power>2 || x.level_mode>1 || x.ct_mode>1 {return empty_light(3)}
+    if x.power==0 || x.power>2 {return empty_light(6)}
+    if x.level_mode==1 {
+        if !x.level_supported {return empty_light(5)}
+        if x.min_level>x.max_level || x.max_level>10000 || x.want_level<x.min_level || x.want_level>x.max_level || ((x.want_power==2 || (x.want_power==0 && x.power==2)) && x.want_level==0) {return empty_light(3)}
+        if !x.level_known || x.level<x.min_level || x.level>x.max_level {return empty_light(6)}
+    }
+    if x.ct_mode==1 {
+        if !x.ct_supported {return empty_light(5)}
+        if x.min_ct==0 || x.min_ct>x.max_ct || x.want_ct<x.min_ct || x.want_ct>x.max_ct {return empty_light(3)}
+        if !x.ct_known || x.ct<x.min_ct || x.ct>x.max_ct {return empty_light(6)}
+    }
+    if x.want_power==1 && x.power==2 {return light_proposal(x,1,0)}
+    if x.power==1 {
+        if x.level_mode==1 && x.level!=x.want_level {
+            if !x.off_adjust {return empty_light(5)}
+            return light_proposal(x,3,x.want_level)
+        }
+        if x.ct_mode==1 && x.ct!=x.want_ct {
+            if !x.off_adjust {return empty_light(5)}
+            return light_proposal(x,5,x.want_ct)
+        }
+        if x.want_power==2 {
+            if x.level_supported && (!x.level_known || x.level==0 || x.level<x.min_level || x.level>x.max_level || x.min_level>x.max_level || x.max_level>10000) {return empty_light(6)}
+            return light_proposal(x,2,1)
+        }
+        return empty_light(0)
+    }
+    if x.level_mode==1 && x.level!=x.want_level {return light_proposal(x,4,x.want_level)}
+    if x.ct_mode==1 && x.ct!=x.want_ct {return light_proposal(x,6,x.want_ct)}
+    return empty_light(0)
+}
+priv fn test_light()->LightingInput {return LightingInput {expected_controller:11,expected_resource:22,expected_binding:3,controller:11,resource:22,binding:3,expected_profile:4,profile:4,expected_lease:5,lease:5,observation_seq:101,last_observation_seq:100,intent_seq:11,last_intent_seq:10,now:1000,capture:990,ttl:100,verified:true,lease_verified:true,reachable:true,enabled:true,safety_hold:false,hold:false,scene:false,transition:false,manual:false,manual_policy:1,manual_grace_done:true,power:1,want_power:0,level_mode:0,level_supported:true,level_known:true,level:7500,want_level:4000,min_level:1,max_level:10000,ct_mode:0,ct_supported:true,ct_known:true,ct:250,want_ct:300,min_ct:153,max_ct:500,off_adjust:true}}
+test "light off_retained_noop" {
+    let x=test_light()
+
+    let r=lighting_intent(x)
+    assert r.status==0 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light explicit_on" {
+    let x=test_light()
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==2 && r.value==1 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light explicit_off" {
+    let x=test_light()
+    x.power=2
+    x.want_power=1
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==1 && r.value==0 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light off_level_stored" {
+    let x=test_light()
+    x.level_mode=1
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==3 && r.value==4000 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light off_level_drift_no_inferred_on" {
+    let x=test_light()
+    x.level_mode=1
+    x.want_power=1
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==3 && r.value==4000 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light on_transition_preload_level" {
+    let x=test_light()
+    x.want_power=2
+    x.level_mode=1
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==3 && r.value==4000 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light on_transition_preload_ct" {
+    let x=test_light()
+    x.want_power=2
+    x.ct_mode=1
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==5 && r.value==300 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light turn_off_before_level" {
+    let x=test_light()
+    x.power=2
+    x.want_power=1
+    x.level_mode=1
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==1 && r.value==0 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light turn_off_before_ct" {
+    let x=test_light()
+    x.power=2
+    x.want_power=1
+    x.ct_mode=1
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==1 && r.value==0 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light on_level" {
+    let x=test_light()
+    x.power=2
+    x.level_mode=1
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==4 && r.value==4000 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light on_ct" {
+    let x=test_light()
+    x.power=2
+    x.ct_mode=1
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==6 && r.value==300 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light on_level_before_ct" {
+    let x=test_light()
+    x.power=2
+    x.level_mode=1
+    x.ct_mode=1
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==4 && r.value==4000 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light off_ct_store" {
+    let x=test_light()
+    x.ct_mode=1
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==5 && r.value==300 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light off_adjust_unknown" {
+    let x=test_light()
+    x.level_mode=1
+    x.off_adjust=false
+    let r=lighting_intent(x)
+    assert r.status==5 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light on_with_unavailable_preload" {
+    let x=test_light()
+    x.want_power=2
+    x.level_mode=1
+    x.off_adjust=false
+    let r=lighting_intent(x)
+    assert r.status==5 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light on_no_preload_needed" {
+    let x=test_light()
+    x.want_power=2
+    x.level_mode=1
+    x.want_level=7500
+    x.off_adjust=false
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==2 && r.value==1 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light off_ct_unknown" {
+    let x=test_light()
+    x.ct_mode=1
+    x.off_adjust=false
+    let r=lighting_intent(x)
+    assert r.status==5 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light invalid_ct_aborts_off" {
+    let x=test_light()
+    x.power=2
+    x.want_power=1
+    x.ct_mode=1
+    x.want_ct=501
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light unsupported_ct_aborts_off" {
+    let x=test_light()
+    x.power=2
+    x.want_power=1
+    x.ct_mode=1
+    x.ct_supported=false
+    let r=lighting_intent(x)
+    assert r.status==5 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light unknown_current_power" {
+    let x=test_light()
+    x.power=0
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light invalid_target_power" {
+    let x=test_light()
+    x.want_power=3
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light unknown_level_target" {
+    let x=test_light()
+    x.level_mode=2
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light unknown_ct_target" {
+    let x=test_light()
+    x.ct_mode=2
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light level_above_range" {
+    let x=test_light()
+    x.level_mode=1
+    x.want_level=10001
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light level_below_range" {
+    let x=test_light()
+    x.level_mode=1
+    x.want_level=0
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light on_target_zero_even_capability" {
+    let x=test_light()
+    x.want_power=2
+    x.level_mode=1
+    x.want_level=0
+    x.min_level=0
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light zero_retained_on" {
+    let x=test_light()
+    x.want_power=2
+    x.level=0
+    x.min_level=0
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light unknown_retained_on" {
+    let x=test_light()
+    x.want_power=2
+    x.level_known=false
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light power_only_switch" {
+    let x=test_light()
+    x.want_power=2
+    x.level_supported=false
+    x.level_known=false
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==2 && r.value==1 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light level_unsupported" {
+    let x=test_light()
+    x.level_mode=1
+    x.level_supported=false
+    let r=lighting_intent(x)
+    assert r.status==5 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light level_unverified" {
+    let x=test_light()
+    x.level_mode=1
+    x.level_known=false
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light ct_unverified" {
+    let x=test_light()
+    x.ct_mode=1
+    x.ct_known=false
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light wrong_bridge_same_resource" {
+    let x=test_light()
+    x.controller=12
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light wrong_resource" {
+    let x=test_light()
+    x.resource=23
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light old_binding" {
+    let x=test_light()
+    x.binding=2
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light profile_changed" {
+    let x=test_light()
+    x.profile=5
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light stale_writer" {
+    let x=test_light()
+    x.lease=4
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light lease_unverified" {
+    let x=test_light()
+    x.lease_verified=false
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light revoked_identity" {
+    let x=test_light()
+    x.verified=false
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light zero_expected_binding" {
+    let x=test_light()
+    x.binding=0
+    x.expected_binding=0
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light unreachable" {
+    let x=test_light()
+    x.reachable=false
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light disabled" {
+    let x=test_light()
+    x.enabled=false
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==2 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light safety" {
+    let x=test_light()
+    x.safety_hold=true
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==2 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light maintenance_hold" {
+    let x=test_light()
+    x.hold=true
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==2 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light scene_active" {
+    let x=test_light()
+    x.scene=true
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==2 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light transition_active" {
+    let x=test_light()
+    x.transition=true
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==2 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light manual_yield" {
+    let x=test_light()
+    x.manual=true
+    x.manual_policy=2
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==2 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light manual_ask" {
+    let x=test_light()
+    x.manual=true
+    x.manual_policy=3
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==2 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light manual_enforce_grace" {
+    let x=test_light()
+    x.manual=true
+    x.manual_grace_done=false
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==2 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light manual_enforce_fresh" {
+    let x=test_light()
+    x.manual=true
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==2 && r.value==1 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light invalid_manual_policy" {
+    let x=test_light()
+    x.manual_policy=0
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light old_observation" {
+    let x=test_light()
+    x.observation_seq=100
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==4 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light old_intent" {
+    let x=test_light()
+    x.intent_seq=10
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==4 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light future_capture" {
+    let x=test_light()
+    x.capture=1001
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==4 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light ttl_boundary" {
+    let x=test_light()
+    x.capture=900
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==4 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light ttl_fresh_edge" {
+    let x=test_light()
+    x.capture=901
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==2 && r.value==1 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light ttl_zero" {
+    let x=test_light()
+    x.ttl=0
+    x.want_power=2
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light configured_invalid_range" {
+    let x=test_light()
+    x.level_mode=1
+    x.min_level=9000
+    x.max_level=8000
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light current_level_outside_range" {
+    let x=test_light()
+    x.level_mode=1
+    x.level=10001
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light current_ct_outside_range" {
+    let x=test_light()
+    x.ct_mode=1
+    x.ct=600
+    let r=lighting_intent(x)
+    assert r.status==6 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light matched_on_noop" {
+    let x=test_light()
+    x.power=2
+    x.want_power=2
+    x.level_mode=1
+    x.want_level=7500
+    let r=lighting_intent(x)
+    assert r.status==0 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light matched_off_noop" {
+    let x=test_light()
+    x.want_power=1
+    x.level_mode=1
+    x.want_level=7500
+    let r=lighting_intent(x)
+    assert r.status==0 && r.op==0 && r.value==0 && r.controller==0 && r.resource==0 && r.binding==0 && r.profile==0 && r.lease==0 && r.observation_seq==0 && r.intent_seq==0
+}
+
+test "light off_min_level_zero_if_supported" {
+    let x=test_light()
+    x.level_mode=1
+    x.want_level=0
+    x.min_level=0
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==3 && r.value==0 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light next_on_after_preload" {
+    let x=test_light()
+    x.want_power=2
+    x.level_mode=1
+    x.level=4000
+    let r=lighting_intent(x)
+    assert r.status==1 && r.op==2 && r.value==1 && r.controller==11 && r.resource==22 && r.binding==3 && r.profile==4 && r.lease==5 && r.observation_seq==101 && r.intent_seq==11
+}
+
+test "light live_zero_without_explicit_off" {
+    let x=test_light()
+    x.power=2
+    x.level_mode=1
+    x.min_level=0
+    x.want_level=0
+    let r=lighting_intent(x)
+    assert r.status==3 && r.op==0 && r.value==0 && r.controller==0
+}
