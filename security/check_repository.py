@@ -29,6 +29,12 @@ DEPENDENCY_FILES = re.compile(
 )
 APPLICATION_MODULES = frozenset()
 HAS_PYTHON_REFERENCE = False
+# Exact docs-only tooling surface. Prefix allowances would admit application source
+# and dependency manifests while reporting SCA N/A. Additions need explicit review.
+DOCS_ONLY_TOOLING = frozenset({
+    "security/check_repository.py", "security/test_repository_guard.py",
+    "security/test_scope_adversarial.py", ".github/workflows/security.yml",
+})
 RULES = (
     ("private-key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")),
     ("github-token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b")),
@@ -118,11 +124,14 @@ def run(root: Path) -> None:
     total = 0
     findings = []
     raw_project = None
-    for _, name in tracked_files(root):
+    for mode, name in tracked_files(root):
         try:
             src = source_path(name)
-            if not HAS_PYTHON_REFERENCE and not (src.suffix == ".md" or name in {"LICENSE", ".gitignore"} or name.startswith(("security/", ".github/workflows/"))):
-                raise GuardError("new runtime source requires explicit security coverage")
+            if not HAS_PYTHON_REFERENCE:
+                if name not in DOCS_ONLY_TOOLING and not (src.suffix == ".md" or name in {"LICENSE", ".gitignore"}):
+                    raise GuardError("new runtime source or tooling requires explicit security coverage")
+                if name not in DOCS_ONLY_TOOLING and mode != "100644":
+                    raise GuardError("executable documentation is outside source-only scope")
             if HAS_PYTHON_REFERENCE and "/" not in name and src.suffix == ".py" and src.stem not in APPLICATION_MODULES:
                 raise GuardError("new Python module requires explicit scanner scope")
             path = root.joinpath(*src.parts)
