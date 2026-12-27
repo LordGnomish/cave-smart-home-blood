@@ -4,7 +4,7 @@ Status: research only. This guide describes the existing repository entry points
 
 ## Start with the existing reference or native research draft
 
-Main currently contains only the research README. [Native draft #1](https://github.com/LordGnomish/cave-smart-home-blood/pull/1) contains candidate native acceptance work. Follow its reviewed toolchain and exact CI entry point once published; do not use a Python reference test as evidence of Blood behavior.
+Main is documentation-only. [Native draft #1](https://github.com/LordGnomish/cave-smart-home-blood/pull/1) contains candidate native source, compiler pin and the reviewed hosted workflow. The [build and test guide](docs/build-and-test.md) provides exact checkout, commands and successful native evidence; this is not a merged release or a physical test. Read the [architecture](docs/architecture.md) before extending a controller path. Do not use Python reference results as Blood behavior.
 
 ## A repeatable contribution
 
@@ -50,5 +50,14 @@ This intentionally distinguishes a valid measured zero from a missing/unknown va
 - [ ] Same semantic fixtures with independently implemented native Rattle/Blood tests. Joint acceptance is a fictional adapter feeding equivalent versioned observations to the [web portal](https://github.com/LordGnomish/cave-portal) and [iOS client](https://github.com/LordGnomish/cave-ios), with fresh/expired/missing/zero preserved. A fixture-only UI demo is not backend or hardware certification.
 
 ## Review evidence
+
+Keep docs-only changes separate from active native-development branches.
+State whether a capability exists on main or in a review draft and link the
+exact executed CI/test evidence. Do not copy private config, non-public
+infrastructure details or API credentials into public documentation.
+The candidate LICENSE is Apache-2.0 on #1; main does not yet include a
+LICENSE file. Verify licensing/attribution against the reviewed source
+revision and dependency notices before redistributing source or artifacts.
+
 
 State whether the result is documentation only, reference test, native test, protocol conformance or authorized physical test. Do not imply later evidence from earlier stages. A new vendor can follow this process without any household-specific source and without depending on the other language implementation.
