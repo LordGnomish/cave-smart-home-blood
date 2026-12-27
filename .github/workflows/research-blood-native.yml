@@ -64,6 +64,8 @@ jobs:
               echo 'HOLD: reviewed application source or expected native tests missing' | tee "$evidence/hold.txt"
               exit 1
             fi
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends libjansson-dev
             "$blood" pkg lock
             expected=$(cat expected-native-tests.txt)
             [[ "$expected" =~ ^[1-9][0-9]*$ ]]
@@ -96,6 +98,13 @@ jobs:
             python3 scripts/check_room_client.py "$evidence/program" blood | tee "$evidence/room-client-tests.txt"
             python3 scripts/check_shadow_cli.py "$evidence/program" | tee "$evidence/cli-tests.txt"
             python3 scripts/check_hue_shadow_cli.py "$evidence/program" hue | tee "$evidence/hue-cli-tests.txt"
+            (cd research/hue_direct
+              "$blood" check
+              "$blood" lint
+              "$blood" test main.blood --engine native | tee "$evidence/hue-wire-native-tests.txt"
+              "$blood" build hue_wire_probe.main --release -o "$evidence/hue-wire-probe")
+            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(1,1,1,0,0,0),rows' "$evidence/hue-wire-native-tests.txt"
+            python3 scripts/check_hue_wire_ffi.py "$evidence/hue-wire-probe" "$evidence/program" | tee "$evidence/hue-wire-gate-tests.txt"
             python3 scripts/check_judo_shadow_cli.py "$evidence/program" judo | tee "$evidence/judo-cli-tests.txt"
             python3 scripts/check_zehnder_shadow_cli.py "$evidence/program" zehnder | tee "$evidence/zehnder-cli-tests.txt"
             python3 scripts/check_zehnder_wire_cli.py "$evidence/program" zehnder-wire | tee "$evidence/zehnder-wire-cli-tests.txt"

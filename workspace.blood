@@ -1,1 +1,1 @@
-Workspace { members: [".", "research/zehnder-core", "research/zehnder-loopback"], toolchain: "0.0.23" }
+Workspace { members: [".", "research/zehnder-core", "research/zehnder-loopback", "research/hue_direct"], toolchain: "0.0.23" }

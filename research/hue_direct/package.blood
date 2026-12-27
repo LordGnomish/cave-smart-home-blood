@@ -1,0 +1,15 @@
+Package {
+    name: "hue_wire_probe",
+    src: ".",
+    entry: "hue_wire_probe.main",
+    toolchain: "0.0.23",
+    caps: [.Stdio],
+    test_caps: [],
+    ffi: Ffi {
+        symbols: ["cave_hue_wire_fixture_packed"],
+        linux: Link {
+            c_sources: ["hue_wire.c", "hue_wire_fixture.c"],
+            libs: ["jansson", "m"]
+        }
+    }
+}
