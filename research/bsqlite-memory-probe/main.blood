@@ -123,3 +123,147 @@ test "memory same revision but wrong digest denied" {
         }
     }
 }
+
+ // File-backed fixture: only std.r#test.TempDir paths, no user DB or production.
+priv fn configure_file() needs {sql.sqlite.Sqlite} fails {sql.Error} {
+    sql.sqlite.Sqlite.pragma_exec("synchronous = FULL")?
+    assert sql.sqlite.Sqlite.pragma_i64("synchronous")? == 2i64
+    assert sql.sqlite.Sqlite.pragma_str("journal_mode")? == "wal"
+    assert sql.sqlite.Sqlite.pragma_i64("foreign_keys")? == 1i64
+}
+priv fn verify_file_old() needs {sql.Db} fails {sql.Error} {
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint WHERE id=1 AND rev=1 AND fence=1 AND digest='old'",[])? == 1
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM cursors WHERE (ch=1 AND seq=80) OR (ch=2 AND seq=90)",[])? == 2
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint",[])? == 1
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM cursors",[])? == 2
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])? == 0
+}
+priv fn commit_file_new() needs {sql.Db} fails {sql.Error} {
+    let n=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+        let changed=tx.exec(sql.frag("UPDATE checkpoint SET rev=2,fence=2,digest='new' WHERE id=1 AND rev=1 AND fence=1 AND digest='old'"))?
+        assert changed==1
+        let c1=tx.exec(sql.frag("UPDATE cursors SET seq=81 WHERE ch=1 AND seq=80"))?
+        let c2=tx.exec(sql.frag("UPDATE cursors SET seq=91 WHERE ch=2 AND seq=90"))?
+        assert c1==1 && c2==1
+        let _=tx.exec(sql.frag("INSERT INTO receipts VALUES('A',2)"))?
+        changed
+    })?
+    assert n==1
+}
+priv fn verify_file_new() needs {sql.Db} fails {sql.Error} {
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint WHERE id=1 AND rev=2 AND fence=2 AND digest='new'",[])? == 1
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM cursors WHERE (ch=1 AND seq=81) OR (ch=2 AND seq=91)",[])? == 2
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts WHERE attempt='A' AND rev=2",[])? == 1
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint",[])? == 1
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM cursors",[])? == 2
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])? == 1
+}
+test "native_file_whole_bundle_reopens" {
+    provide {std.sys.SystemFs,std.sys.SystemEnv} {
+        let dir=std.r#test.TempDir.with_prefix("snapshot-blood-probe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            setup()?
+            verify_file_old()?
+            commit_file_new()?
+            verify_file_new()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            verify_file_new()?
+        }
+    }
+}
+test "native_file_rollback_partial_cursor_reopens" {
+    provide {std.sys.SystemFs,std.sys.SystemEnv} {
+        let dir=std.r#test.TempDir.with_prefix("snapshot-blood-probe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            setup()?
+            let aborted:i64=try {
+                sql.tx_write(|mut tx:sql.Tx| -> () {
+                    let _=tx.exec(sql.frag("UPDATE checkpoint SET rev=2,fence=2,digest='new'"))?
+                    let _=tx.exec(sql.frag("UPDATE cursors SET seq=81 WHERE ch=1"))?
+                    fail ProbeAbort {code:99}
+                })?
+                0
+            } catch {ProbeAbort {code}=>code,_=>?}
+            assert aborted==99
+            verify_file_old()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            verify_file_old()?
+        }
+    }
+}
+test "native_file_duplicate_attempt_rollback_reopens" {
+    provide {std.sys.SystemFs,std.sys.SystemEnv} {
+        let dir=std.r#test.TempDir.with_prefix("snapshot-blood-probe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            setup()?
+            commit_file_new()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            let res=try sql.tx_write(|mut tx:sql.Tx| -> () {
+                let _=tx.exec(sql.frag("UPDATE checkpoint SET rev=3,fence=3,digest='later'"))?
+                let _=tx.exec(sql.frag("UPDATE cursors SET seq=82 WHERE ch=1"))?
+                let _=tx.exec(sql.frag("INSERT INTO receipts VALUES('A',3)"))?
+            })
+            assert res is .Err(sql.Error.UniqueViolation)
+            verify_file_new()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            verify_file_new()?
+        }
+    }
+}
+test "native_file_stale_digest_cas_no_mutation" {
+    provide {std.sys.SystemFs,std.sys.SystemEnv} {
+        let dir=std.r#test.TempDir.with_prefix("snapshot-blood-probe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            setup()?
+            commit_file_new()?
+            let changed=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+                tx.exec(sql.frag("UPDATE checkpoint SET rev=3,fence=3,digest='later' WHERE id=1 AND rev=2 AND fence=2 AND digest='forged'"))?
+            })?
+            assert changed==0
+            verify_file_new()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            verify_file_new()?
+        }
+    }
+}
+test "native_file_receipt_exact_and_full_reopen" {
+    provide {std.sys.SystemFs,std.sys.SystemEnv} {
+        let dir=std.r#test.TempDir.with_prefix("snapshot-blood-probe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            setup()?
+            commit_file_new()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            verify_file_new()?
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts WHERE attempt='A' AND rev=3",[])? == 0
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts WHERE attempt='B'",[])? == 0
+            assert sql.scalar<i64>("SELECT rev FROM receipts WHERE attempt='A'",[])? == 2
+        }
+    }
+}
