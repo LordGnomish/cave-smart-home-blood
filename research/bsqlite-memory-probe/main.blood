@@ -333,5 +333,10 @@ pub fn main()->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Clock,std.sys.Stdio} {
         }
         std.sys.Stdio.write_out("SUCCESS\n")?
         0
-    } catch { _=>1 }
+    } catch {
+        _=>{
+            let _=(try std.sys.Stdio.write_err_bytes(b"synthetic interoperability fixture failed\n")).ok()
+            1
+        }
+    }
 }
