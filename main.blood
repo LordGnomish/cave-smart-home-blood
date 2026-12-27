@@ -422,6 +422,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     if mode == "judo" { return run_judo_shadow() }
     if mode == "zehnder" { return run_zehnder_shadow() }
     if mode == "zehnder-wire" { return run_zehnder_wire_shadow() }
+    if mode == "cfg-wire" { return run_cfg_wire_shadow() }
     let .Some(owned) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(fresh) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
@@ -6134,3 +6135,65 @@ f.registry=4
 let z=finalize_candidate(p,o,a,c,e,f)
 assert z.code==5 && z.expected_authority_revision==0 && z.expires==0
 }
+
+ // Synthetic CLI; user-supplied digest is not trusted and cannot authorize configuration.
+ priv fn cfg_cli_nibble(x:u8)->Option<u8> {
+     if x>=48 && x<=57 {return .Some(x-48)}
+     if x>=97 && x<=102 {return .Some(x-87)}
+     return .None
+ }
+ priv fn cfg_cli_number(s:str)->Option<u64> {
+     if s.len()==0 || s.len()>20 || (s.len()>1 && s.byte(0u64)==48) {return .None}
+     let n=0u64
+     let i=0u64
+     while i<s.len() {
+         let ch=s.byte(i)
+         if ch<48 || ch>57 {return .None}
+         let d=(ch-48).to_u64()
+         if n>(18446744073709551615u64-d)/10 {return .None}
+         n=n*10+d
+         i+=1u64
+     }
+     return .Some(n)
+ }
+ priv fn cfg_cli_project(buffer:[u8;1064],len:u64,expected:[u8;32],previous:u64,registry:u64)->CfgVerdict {
+     if len<104 || len>1064 || (len-40)%64!=0 {return cfg_deny(10)}
+     if buffer[0]!=67 || buffer[1]!=65 || buffer[2]!=86 || buffer[3]!=69 || buffer[4]!=67 || buffer[5]!=70 || buffer[6]!=71 || buffer[7]!=49 {return cfg_deny(10)}
+     return cfg_digest_admit(buffer,len,expected,previous,registry,true,true)
+ }
+ priv fn run_cfg_wire_shadow()->u8 needs {std.sys.Env,std.sys.Stdio} {
+     let .Some(wire)=std.sys.Env.arg(1u64) else {return 2}
+     let .Some(hash)=std.sys.Env.arg(2u64) else {return 2}
+     let .Some(p)=std.sys.Env.arg(3u64) else {return 2}
+     let .Some(r)=std.sys.Env.arg(4u64) else {return 2}
+     if std.sys.Env.arg(5u64) is .Some(_) {return 2}
+     if wire.len()>2128 || wire.len()%2!=0 || hash.len()!=64 {return 2}
+     let .Some(previous)=cfg_cli_number(p) else {return 2}
+     let .Some(registry)=cfg_cli_number(r) else {return 2}
+     let buffer=[0u8;1064]
+     let expected=[0u8;32]
+     let i=0u64
+     while i<1064u64 && i<wire.len()/2 {
+        let .Some(a)=cfg_cli_nibble(wire.byte(i*2)) else {return 2}
+        let .Some(b)=cfg_cli_nibble(wire.byte(i*2+1)) else {return 2}
+        buffer[i]=(a<<4)|b
+        i+=1u64
+     }
+     let j=0u64
+     while j<32u64 {
+        let .Some(a)=cfg_cli_nibble(hash.byte(j*2)) else {return 2}
+        let .Some(b)=cfg_cli_nibble(hash.byte(j*2+1)) else {return 2}
+        expected[j]=(a<<4)|b
+        j+=1u64
+     }
+     let v=cfg_cli_project(buffer,wire.len()/2,expected,previous,registry)
+     let code=v.code
+     let generation=v.generation
+     let count=v.count
+     try {
+        std.sys.Stdio.write_out("{\"code\":${code},\"generation\":${generation},\"count\":${count},\"trusted\":false,\"mode\":\"synthetic_config_digest_only\"}\n")?
+        0
+     } catch {
+        std.sys.IoError { .. } => 3,
+     }
+ }
