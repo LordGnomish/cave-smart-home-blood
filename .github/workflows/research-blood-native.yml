@@ -103,6 +103,7 @@ jobs:
             ("$blood" check research/zehnder-loopback/main.blood && "$blood" lint research/zehnder-loopback/main.blood && "$blood" build zehnder_loopback.main --release -o "$evidence/zehnder-loopback")
             sha256sum "$evidence/zehnder-loopback" | tee "$evidence/zehnder-loopback.sha256"
             python3 scripts/check_zehnder_loopback.py "$evidence/zehnder-loopback" | tee "$evidence/zehnder-loopback-tests.txt"
+            python3 scripts/check_snapshot_sqlite_reference.py 2>&1 | tee "$evidence/snapshot-sqlite-reference.txt"
           fi
       - name: Preserve research evidence
         if: always()
