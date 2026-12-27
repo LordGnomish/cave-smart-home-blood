@@ -421,6 +421,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     if mode == "hue" { return run_hue_shadow() }
     if mode == "judo" { return run_judo_shadow() }
     if mode == "zehnder" { return run_zehnder_shadow() }
+    if mode == "zehnder-wire" { return run_zehnder_wire_shadow() }
     let .Some(owned) = parse_shadow_arg(0u64) else { return 2 }
     let .Some(fresh) = parse_shadow_arg(1u64) else { return 2 }
     let .Some(hold) = parse_shadow_arg(2u64) else { return 2 }
@@ -2173,4 +2174,33 @@ test "wire unsupported_255_0" {
 test "wire humidity_invalid_before_stale" {
     let r=zehnder_decode(4u8,15u16,2u8,0u8,101u8,true,false)
     assert r.code==2u8 && r.kind==0u8 && r.negative==false && r.magnitude==0u32
+}
+
+// Canonical decimal argument syntax for the wire fixture only.
+priv fn parse_wire_arg(index:u64)->Option<u32> needs { std.sys.Env } {
+    let .Some(raw)=std.sys.Env.arg(index) else {return .None}
+    if raw.len()>1u64 && raw.byte(0u64)==48u8 {return .None}
+    return parse_shadow_arg(index)
+}
+priv fn run_zehnder_wire_shadow()->u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(v0)=parse_wire_arg(1u64) else {return 2}
+    let .Some(v1)=parse_wire_arg(2u64) else {return 2}
+    let .Some(v2)=parse_wire_arg(3u64) else {return 2}
+    let .Some(v3)=parse_wire_arg(4u64) else {return 2}
+    let .Some(v4)=parse_wire_arg(5u64) else {return 2}
+    let .Some(v5)=parse_wire_arg(6u64) else {return 2}
+    let .Some(v6)=parse_wire_arg(7u64) else {return 2}
+    if std.sys.Env.arg(8u64) is .Some(_) {return 2}
+    if v0>255 || v1>65535 || v2>255 || v3>255 || v4>255 || v5>1 || v6>1 {return 2}
+    let w=zehnder_decode(v0.to_u8(),v1.to_u16(),v2.to_u8(),v3.to_u8(),v4.to_u8(),v5==1,v6==1)
+    let code=w.code
+    let kind=w.kind
+    let negative=w.negative
+    let magnitude=w.magnitude
+    try {
+        std.sys.Stdio.write_out("{\"code\":${code},\"kind\":${kind},\"negative\":${negative},\"magnitude\":${magnitude},\"mode\":\"shadow_only\"}\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => 3,
+    }
 }
