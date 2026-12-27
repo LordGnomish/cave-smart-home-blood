@@ -1635,6 +1635,7 @@ test "snapshot out_of_order_spec" {
     let s=test_specs()
     let o=test_obs()
     s[0].channel=3
+    o[0].channel=3
     let r=snapshot_gate(c,s,o)
     assert r.code==2 && r.next_revision==0
 }
