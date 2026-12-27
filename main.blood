@@ -1998,3 +1998,413 @@ test "snapshot all_sixteen" {
     let r=snapshot_gate(c,s,o)
     assert r.code==0 && r.next_revision==6
 }
+
+// Pure eligibility to publish a previously durable snapshot receipt, NOT a CAS, digest computation, authentication, journal, anchor or side effect. Base is independently verified pre-CAS checkpoint; current is authoritative post-CAS state. Receipt and independent anchor must bind the entire candidate; even an eligible publication must atomically compare the complete local prior projection/fence against authoritative current at publication. Status 1 only reads the already-published exact revision, never authorizes a second mutation. All booleans are synthetic evidence inputs, not proof; deployed adapters must authenticate/recompute externally.
+@derive(Copy)
+struct SnapshotCheckpoint {store:u64,loop_id:u64,revision:u64,fence:u64,config:u64,registry:u64,clock:u64,state:[u64;4]}
+@derive(Copy)
+struct SnapshotCandidate {old:SnapshotCheckpoint,next:SnapshotCheckpoint,attempt:u64,candidate_hash:[u64;4],staging_hash:[u64;4]}
+@derive(Copy)
+struct SnapshotCommitEvidence {base:SnapshotCheckpoint,current:SnapshotCheckpoint,published:SnapshotCheckpoint,receipt:SnapshotCandidate,anchor:SnapshotCandidate,store_id:u64,anchor_id:u64,expected_anchor_id:u64,base_verified:bool,current_verified:bool,published_verified:bool,receipt_verified:bool,anchor_verified:bool,candidate_recomputed:bool,staging_recomputed:bool,atomic_durable:bool,anchor_durable:bool,independent_anchor:bool}
+
+priv fn equal_digest(a:[u64;4],b:[u64;4])->bool {return a[0]==b[0] && a[1]==b[1] && a[2]==b[2] && a[3]==b[3]}
+priv fn zero_digest(a:[u64;4])->bool {return equal_digest(a,[0,0,0,0])}
+priv fn same_checkpoint(a:SnapshotCheckpoint,b:SnapshotCheckpoint)->bool {return a.store==b.store && a.loop_id==b.loop_id && a.revision==b.revision && a.fence==b.fence && a.config==b.config && a.registry==b.registry && a.clock==b.clock && equal_digest(a.state,b.state)}
+priv fn same_candidate(a:SnapshotCandidate,b:SnapshotCandidate)->bool {return same_checkpoint(a.old,b.old) && same_checkpoint(a.next,b.next) && a.attempt==b.attempt && equal_digest(a.candidate_hash,b.candidate_hash) && equal_digest(a.staging_hash,b.staging_hash)}
+priv fn snapshot_receipt(op:u8,c:SnapshotCandidate,e:SnapshotCommitEvidence)->u8 {
+    if !e.base_verified || !e.current_verified || !e.published_verified || !e.receipt_verified || !e.anchor_verified || !e.candidate_recomputed || !e.staging_recomputed || !e.atomic_durable || !e.anchor_durable || !e.independent_anchor {return 2}
+    if op>1 || c.attempt==0 || c.old.store==0 || c.old.loop_id==0 || c.old.config==0 || c.old.registry==0 || c.old.clock==0 || c.old.fence==0 || e.store_id!=c.old.store || e.anchor_id==0 || e.anchor_id!=e.expected_anchor_id || e.anchor_id==e.store_id || zero_digest(c.old.state) || zero_digest(c.next.state) || equal_digest(c.old.state,c.next.state) || zero_digest(c.candidate_hash) || zero_digest(c.staging_hash) {return 3}
+    if c.old.store!=c.next.store || c.old.loop_id!=c.next.loop_id || c.old.config!=c.next.config || c.old.registry!=c.next.registry || c.old.clock!=c.next.clock {return 4}
+    if c.old.revision==18446744073709551615u64 || c.old.fence==18446744073709551615u64 {return 5}
+    if c.next.revision!=c.old.revision+1 || c.next.fence!=c.old.fence+1 {return 5}
+    if !same_candidate(c,e.receipt) || !same_candidate(c,e.anchor) {return 6}
+    if !same_checkpoint(c.old,e.base) || !same_checkpoint(c.next,e.current) {return 7}
+    if op==0 && same_checkpoint(c.old,e.published) {return 0}
+    if op==1 && same_checkpoint(c.next,e.published) {return 1}
+    return 8
+}
+priv fn sample_candidate()->SnapshotCandidate {return SnapshotCandidate {old:SnapshotCheckpoint {store:7,loop_id:1,revision:10,fence:20,config:2,registry:3,clock:5,state:[11,12,13,14]},next:SnapshotCheckpoint {store:7,loop_id:1,revision:11,fence:21,config:2,registry:3,clock:5,state:[21,22,23,24]},attempt:100,candidate_hash:[31,32,33,34],staging_hash:[41,42,43,44]}}
+priv fn sample_evidence(c:SnapshotCandidate)->SnapshotCommitEvidence {return SnapshotCommitEvidence {base:c.old,current:c.next,published:c.old,receipt:c,anchor:c,store_id:7,anchor_id:8,expected_anchor_id:8,base_verified:true,current_verified:true,published_verified:true,receipt_verified:true,anchor_verified:true,candidate_recomputed:true,staging_recomputed:true,atomic_durable:true,anchor_durable:true,independent_anchor:true}}
+test "receipt eligible" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+
+    assert snapshot_receipt(0,c,e)==0
+}
+
+test "receipt read_duplicate" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.published=c.next
+    assert snapshot_receipt(1,c,e)==1
+}
+
+test "receipt repeat_mutation" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.published=c.next
+    assert snapshot_receipt(0,c,e)==8
+}
+
+test "receipt read_before_publication" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+
+    assert snapshot_receipt(1,c,e)==8
+}
+
+test "receipt wrong_operation" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+
+    assert snapshot_receipt(2,c,e)==3
+}
+
+test "receipt missing_base_verified" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.base_verified=false
+    assert snapshot_receipt(0,c,e)==2
+}
+
+test "receipt missing_current_verified" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.current_verified=false
+    assert snapshot_receipt(0,c,e)==2
+}
+
+test "receipt missing_published_verified" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.published_verified=false
+    assert snapshot_receipt(0,c,e)==2
+}
+
+test "receipt missing_receipt_verified" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.receipt_verified=false
+    assert snapshot_receipt(0,c,e)==2
+}
+
+test "receipt missing_anchor_verified" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.anchor_verified=false
+    assert snapshot_receipt(0,c,e)==2
+}
+
+test "receipt missing_candidate_recomputed" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.candidate_recomputed=false
+    assert snapshot_receipt(0,c,e)==2
+}
+
+test "receipt missing_staging_recomputed" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.staging_recomputed=false
+    assert snapshot_receipt(0,c,e)==2
+}
+
+test "receipt missing_atomic_durable" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.atomic_durable=false
+    assert snapshot_receipt(0,c,e)==2
+}
+
+test "receipt missing_anchor_durable" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.anchor_durable=false
+    assert snapshot_receipt(0,c,e)==2
+}
+
+test "receipt missing_independent_anchor" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.independent_anchor=false
+    assert snapshot_receipt(0,c,e)==2
+}
+
+test "receipt wrong_anchor_id" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.anchor_id=99
+    assert snapshot_receipt(0,c,e)==3
+}
+
+test "receipt same_authority" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.anchor_id=7
+    e.expected_anchor_id=7
+    assert snapshot_receipt(0,c,e)==3
+}
+
+test "receipt zero_anchor" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.anchor_id=0
+    e.expected_anchor_id=0
+    assert snapshot_receipt(0,c,e)==3
+}
+
+test "receipt wrong_store" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.store_id=9
+    assert snapshot_receipt(0,c,e)==3
+}
+
+test "receipt zero_attempt" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.attempt=0
+    assert snapshot_receipt(0,c,e)==3
+}
+
+test "receipt zero_candidate" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.candidate_hash=[0,0,0,0]
+    assert snapshot_receipt(0,c,e)==3
+}
+
+test "receipt zero_staging" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.staging_hash=[0,0,0,0]
+    assert snapshot_receipt(0,c,e)==3
+}
+
+test "receipt zero_old_state" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.old.state=[0,0,0,0]
+    assert snapshot_receipt(0,c,e)==3
+}
+
+test "receipt zero_new_state" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.next.state=[0,0,0,0]
+    assert snapshot_receipt(0,c,e)==3
+}
+
+test "receipt same_state" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.next.state=c.old.state
+    assert snapshot_receipt(0,c,e)==3
+}
+
+test "receipt wrong_loop" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.next.loop_id=4
+    assert snapshot_receipt(0,c,e)==4
+}
+
+test "receipt wrong_store_next" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.next.store=4
+    assert snapshot_receipt(0,c,e)==4
+}
+
+test "receipt config_change" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.next.config=4
+    assert snapshot_receipt(0,c,e)==4
+}
+
+test "receipt registry_change" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.next.registry=4
+    assert snapshot_receipt(0,c,e)==4
+}
+
+test "receipt clock_change" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.next.clock=4
+    assert snapshot_receipt(0,c,e)==4
+}
+
+test "receipt revision_gap" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.next.revision=12
+    assert snapshot_receipt(0,c,e)==5
+}
+
+test "receipt revision_repeat" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.next.revision=10
+    assert snapshot_receipt(0,c,e)==5
+}
+
+test "receipt fence_gap" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.next.fence=22
+    assert snapshot_receipt(0,c,e)==5
+}
+
+test "receipt fence_repeat" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.next.fence=20
+    assert snapshot_receipt(0,c,e)==5
+}
+
+test "receipt revision_wrap" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.old.revision=18446744073709551615u64
+    c.next.revision=0
+    assert snapshot_receipt(0,c,e)==5
+}
+
+test "receipt fence_wrap" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    c.old.fence=18446744073709551615u64
+    c.next.fence=0
+    assert snapshot_receipt(0,c,e)==5
+}
+
+test "receipt base_state_mismatch" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.base.state=[5,4,3,2]
+    assert snapshot_receipt(0,c,e)==7
+}
+
+test "receipt old_current" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.current=c.old
+    assert snapshot_receipt(0,c,e)==7
+}
+
+test "receipt later_current" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.current.revision=12
+    assert snapshot_receipt(0,c,e)==7
+}
+
+test "receipt current_config_mismatch" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.current.config=12
+    assert snapshot_receipt(0,c,e)==7
+}
+
+test "receipt published_mismatch" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.published.state=[5,4,3,2]
+    assert snapshot_receipt(0,c,e)==8
+}
+
+test "receipt receipt_attempt_mismatch" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.receipt.attempt=101
+    assert snapshot_receipt(0,c,e)==6
+}
+
+test "receipt receipt_old_digest" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.receipt.old.state=[1,1,1,1]
+    assert snapshot_receipt(0,c,e)==6
+}
+
+test "receipt receipt_new_digest" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.receipt.next.state=[1,1,1,1]
+    assert snapshot_receipt(0,c,e)==6
+}
+
+test "receipt receipt_candidate_digest" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.receipt.candidate_hash=[1,1,1,1]
+    assert snapshot_receipt(0,c,e)==6
+}
+
+test "receipt receipt_staging_digest" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.receipt.staging_hash=[1,1,1,1]
+    assert snapshot_receipt(0,c,e)==6
+}
+
+test "receipt anchor_attempt_mismatch" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.anchor.attempt=101
+    assert snapshot_receipt(0,c,e)==6
+}
+
+test "receipt anchor_revision_mismatch" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.anchor.next.revision=12
+    assert snapshot_receipt(0,c,e)==6
+}
+
+test "receipt anchor_fence_mismatch" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.anchor.next.fence=22
+    assert snapshot_receipt(0,c,e)==6
+}
+
+test "receipt anchor_digest_mismatch" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.anchor.candidate_hash=[1,1,1,1]
+    assert snapshot_receipt(0,c,e)==6
+}
+
+test "receipt anchor_staging_mismatch" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.anchor.staging_hash=[1,1,1,1]
+    assert snapshot_receipt(0,c,e)==6
+}
+
+test "receipt anchor_old_mismatch" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.anchor.old.state=[1,1,1,1]
+    assert snapshot_receipt(0,c,e)==6
+}
+
+test "receipt independent_required" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.independent_anchor=false
+    e.published=c.next
+    assert snapshot_receipt(1,c,e)==2
+}
+
+test "receipt later_current_replay" {
+    let c=sample_candidate()
+    let e=sample_evidence(c)
+    e.published=c.next
+    e.current.revision=12
+    assert snapshot_receipt(1,c,e)==7
+}
