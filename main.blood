@@ -8764,3 +8764,910 @@ test "hue authority shorter_policy" {
     let v=runtime_hue_observation(r,b,1,leased,c,e,x,h,proof,77,authority)
     assert v.proposal.status==1 && v.proposal.expires==1005 && v.observation_expiry==1020 && v.pair_epoch==7 && v.policy_generation==42 && v.intent_seq==11
 }
+
+// Conditional synthetic read-pair bridge. No live Modbus, no inferred equipment/safety state, no commands.
+@derive(Copy)
+struct ZehnderRuntimeRead {controller:u64,physical:u64,binding:u64,registry:u64,profile:u64,profile_revision:u64,clock:u64,seq:u64,last_seq:u64,session:u64,epoch:u64,map_generation:u64,co2_addr:u16,rh_addr:u16,co2_req:u64,rh_req:u64,now:u64,co2_capture:u64,rh_capture:u64,co2_len:u32,rh_len:u32,co2_frame:[u8;11],rh_frame:[u8;11],profile_verified:bool,mapping_verified:bool,transport_verified:bool,correlation_verified:bool,sensor_presence_verified:bool}
+@derive(Copy)
+struct ZehnderRuntimeAuthority {verified:bool,session:u64,epoch:u64,map_generation:u64,policy_generation:u64,policy_until:u64,controller:u64,physical:u64,binding:u64,registry:u64,co2_addr:u16,co2_min:u16,co2_max:u16}
+@derive(Copy)
+struct ZehnderRuntimeReceipt {verified:bool,id:u64,generation:u64,registry:u64,config_digest:[u64;4],candidate_hash:[u64;4],state_hash:[u64;4],snapshot_revision:u64,snapshot_fence:u64,loop_id:u64,lease_id:u64,lease_fence:u64,policy_generation:u64,policy_until:u64,obs:ZehnderRuntimeRead,intent:VentInput}
+@derive(Copy)
+struct ZehnderRuntimeVerdict {proposal:RuntimeProposal,receipt:u64,epoch:u64,map_generation:u64,policy_generation:u64,co2:u16,rh:u16,observation_expiry:u64}
+priv fn zehnder_read_equal(a:ZehnderRuntimeRead,b:ZehnderRuntimeRead)->bool {
+    return a.controller==b.controller && a.physical==b.physical && a.binding==b.binding && a.registry==b.registry && a.profile==b.profile && a.profile_revision==b.profile_revision && a.clock==b.clock && a.seq==b.seq && a.last_seq==b.last_seq && a.session==b.session && a.epoch==b.epoch && a.map_generation==b.map_generation && a.co2_addr==b.co2_addr && a.rh_addr==b.rh_addr && a.co2_req==b.co2_req && a.rh_req==b.rh_req && a.now==b.now && a.co2_capture==b.co2_capture && a.rh_capture==b.rh_capture && a.co2_len==b.co2_len && a.rh_len==b.rh_len && a.co2_frame[0]==b.co2_frame[0] && a.co2_frame[1]==b.co2_frame[1] && a.co2_frame[2]==b.co2_frame[2] && a.co2_frame[3]==b.co2_frame[3] && a.co2_frame[4]==b.co2_frame[4] && a.co2_frame[5]==b.co2_frame[5] && a.co2_frame[6]==b.co2_frame[6] && a.co2_frame[7]==b.co2_frame[7] && a.co2_frame[8]==b.co2_frame[8] && a.co2_frame[9]==b.co2_frame[9] && a.co2_frame[10]==b.co2_frame[10] && a.rh_frame[0]==b.rh_frame[0] && a.rh_frame[1]==b.rh_frame[1] && a.rh_frame[2]==b.rh_frame[2] && a.rh_frame[3]==b.rh_frame[3] && a.rh_frame[4]==b.rh_frame[4] && a.rh_frame[5]==b.rh_frame[5] && a.rh_frame[6]==b.rh_frame[6] && a.rh_frame[7]==b.rh_frame[7] && a.rh_frame[8]==b.rh_frame[8] && a.rh_frame[9]==b.rh_frame[9] && a.rh_frame[10]==b.rh_frame[10] && a.profile_verified==b.profile_verified && a.mapping_verified==b.mapping_verified && a.transport_verified==b.transport_verified && a.correlation_verified==b.correlation_verified && a.sensor_presence_verified==b.sensor_presence_verified
+}
+priv fn zehnder_intent_equal(a:VentInput,b:VentInput)->bool {
+    return a.now==b.now && a.capture==b.capture && a.ttl==b.ttl && a.proposal_ttl==b.proposal_ttl && a.lease_expires==b.lease_expires && a.expected_lease==b.expected_lease && a.lease==b.lease && a.expected_binding==b.expected_binding && a.binding==b.binding && a.snapshot_seq==b.snapshot_seq && a.last_seq==b.last_seq && a.safety_verified==b.safety_verified && a.safety_fresh==b.safety_fresh && a.installer_certified==b.installer_certified && a.frost==b.frost && a.fire==b.fire && a.pressure==b.pressure && a.stove_hold==b.stove_hold && a.maintenance==b.maintenance && a.manual==b.manual && a.lease_verified==b.lease_verified && a.snapshot_verified==b.snapshot_verified && a.state_verified==b.state_verified && a.co2_present==b.co2_present && a.co2_quality==b.co2_quality && a.co2==b.co2 && a.co2_low==b.co2_low && a.co2_high==b.co2_high && a.rh_present==b.rh_present && a.rh_quality==b.rh_quality && a.rh==b.rh && a.rh_low==b.rh_low && a.rh_high==b.rh_high && a.temp_required==b.temp_required && a.temp_present==b.temp_present && a.temp_quality==b.temp_quality && a.current==b.current && a.dwell==b.dwell && a.interval==b.interval && a.last_change==b.last_change && a.pending_continuous_verified==b.pending_continuous_verified && a.pending_target==b.pending_target && a.pending_since==b.pending_since && a.filter_verified==b.filter_verified && a.filter_fresh==b.filter_fresh && a.filter_status==b.filter_status
+}
+priv fn zehnder_runtime_empty(p:RuntimeProposal)->ZehnderRuntimeVerdict {
+    return ZehnderRuntimeVerdict {proposal:p,receipt:0,epoch:0,map_generation:0,policy_generation:0,co2:0,rh:0,observation_expiry:0}
+}
+priv fn runtime_zehnder_observation(r:RuntimeContext,b:CfgBound,loop_id:u64,leased:CfgRow,c:SnapshotCandidate,e:SnapshotCommitEvidence,x:VentInput,h:ZehnderRuntimeRead,p:ZehnderRuntimeReceipt,expected_receipt:u64,authority:ZehnderRuntimeAuthority)->ZehnderRuntimeVerdict {
+    let selected=cfg_select(b,r.generation,r.registry,r.config_digest,loop_id,5,true)
+    if selected.code!=0 {return zehnder_runtime_empty(runtime_empty(19,selected.code))}
+    let a=selected.row
+    if !p.verified || p.id!=expected_receipt || expected_receipt==0 || p.generation!=r.generation || p.registry!=r.registry || !runtime_equal(p.config_digest,r.config_digest) || !runtime_equal(p.candidate_hash,c.candidate_hash) || !runtime_equal(p.state_hash,c.next.state) || p.snapshot_revision!=c.next.revision || p.snapshot_fence!=c.next.fence || p.loop_id!=loop_id || p.lease_id!=r.lease_id || p.lease_fence!=r.lease_fence || !zehnder_read_equal(h,p.obs) {return zehnder_runtime_empty(runtime_empty(26,0))}
+    if !authority.verified || authority.epoch==0 || authority.map_generation==0 || authority.session==0 || authority.policy_generation==0 || authority.policy_until<=r.now || p.policy_generation!=authority.policy_generation || p.policy_until!=authority.policy_until || authority.controller!=a.controller || authority.physical!=a.physical || authority.binding!=a.binding || authority.registry!=r.registry || authority.epoch!=h.epoch || authority.session!=h.session || authority.map_generation!=h.map_generation || authority.co2_addr!=h.co2_addr {return zehnder_runtime_empty(runtime_empty(27,0))}
+    if !h.profile_verified || !h.mapping_verified || !h.transport_verified || !h.correlation_verified || !h.sensor_presence_verified || h.controller!=a.controller || h.physical!=a.physical || h.binding!=a.binding || h.registry!=r.registry || h.profile!=a.profile || h.profile_revision!=a.profile_revision || h.clock!=c.next.clock || h.seq!=r.obs_seq || h.last_seq!=r.last_obs_seq || h.co2_addr<18 || h.co2_addr>25 || h.rh_addr!=13 || h.co2_req==0 || h.rh_req==0 || h.co2_req==h.rh_req || h.now!=r.now {return zehnder_runtime_empty(runtime_empty(28,0))}
+    let low=if h.co2_capture<h.rh_capture {h.co2_capture} else {h.rh_capture}
+    let high=if h.co2_capture>h.rh_capture {h.co2_capture} else {h.rh_capture}
+    if high>r.now || low!=r.capture || high-low>5 || r.now-low>=30 || low>18446744073709551585u64 {return zehnder_runtime_empty(runtime_empty(29,0))}
+    let expiry=low+30
+    let ppm=zehnder_core.zehnder_admit_read(4,h.co2_addr,h.co2_len,h.co2_frame,true,true)
+    let rh=zehnder_core.zehnder_admit_read(4,h.rh_addr,h.rh_len,h.rh_frame,true,true)
+    if ppm.code!=0 || ppm.kind!=0 || ppm.negative || ppm.magnitude==0 || authority.co2_min==0 || authority.co2_max<authority.co2_min || ppm.magnitude<authority.co2_min.to_u32() || ppm.magnitude>authority.co2_max.to_u32() || rh.code!=0 || rh.kind!=0 || rh.negative || rh.magnitude>100 {return zehnder_runtime_empty(runtime_empty(30,0))}
+    if !x.co2_present || !x.rh_present || x.co2_quality!=0 || x.rh_quality!=0 || x.co2.to_u32()!=ppm.magnitude || x.rh.to_u32()!=rh.magnitude*100 {return zehnder_runtime_empty(runtime_empty(31,0))}
+    if !zehnder_intent_equal(x,p.intent) {return zehnder_runtime_empty(runtime_empty(32,0))}
+    let v=runtime_ventilation_config(r,b,loop_id,leased,c,e,x)
+    if v.status!=1 {return zehnder_runtime_empty(v)}
+    if expiry<v.expires {v.expires=expiry}
+    if authority.policy_until<v.expires {v.expires=authority.policy_until}
+    return ZehnderRuntimeVerdict {proposal:v,receipt:p.id,epoch:h.epoch,map_generation:h.map_generation,policy_generation:authority.policy_generation,co2:x.co2,rh:x.rh,observation_expiry:expiry}
+}
+priv fn zehnder_runtime_read()->ZehnderRuntimeRead {
+    return ZehnderRuntimeRead {controller:11,physical:22,binding:3,registry:3,profile:4,profile_revision:8,clock:5,seq:101,last_seq:100,session:6,epoch:7,map_generation:3,co2_addr:18,rh_addr:13,co2_req:200,rh_req:201,now:1000,co2_capture:991,rh_capture:990,co2_len:11,rh_len:11,co2_frame:[18,52,0,0,0,5,1,4,2,3,232],rh_frame:[18,52,0,0,0,5,1,4,2,0,50],profile_verified:true,mapping_verified:true,transport_verified:true,correlation_verified:true,sensor_presence_verified:true}
+}
+priv fn zehnder_runtime_authority()->ZehnderRuntimeAuthority {
+    return ZehnderRuntimeAuthority {verified:true,session:6,epoch:7,map_generation:3,policy_generation:42,policy_until:1050,controller:11,physical:22,binding:3,registry:3,co2_addr:18,co2_min:1,co2_max:10000}
+}
+priv fn zehnder_runtime_receipt(r:RuntimeContext,c:SnapshotCandidate,h:ZehnderRuntimeRead,x:VentInput)->ZehnderRuntimeReceipt {
+    return ZehnderRuntimeReceipt {verified:true,id:77,generation:r.generation,registry:r.registry,config_digest:r.config_digest,candidate_hash:c.candidate_hash,state_hash:c.next.state,snapshot_revision:c.next.revision,snapshot_fence:c.next.fence,loop_id:1,lease_id:r.lease_id,lease_fence:r.lease_fence,policy_generation:42,policy_until:1050,obs:h,intent:x}
+}
+
+test "zehnder runtime wrong_receipt" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    expected=78
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==26 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime unverified_receipt" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    proof.verified=false
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==26 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime receipt_digest" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    proof.config_digest[0]=10
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==26 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime receipt_candidate" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    proof.candidate_hash[0]=1
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==26 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime receipt_state" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    proof.state_hash[0]=1
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==26 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime receipt_lease" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    proof.lease_fence=8
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==26 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime receipt_frame_mutation" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.co2_frame[10]=233
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==26 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime receipt_capture_mutation" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.co2_capture=992
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==26 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime unknown_epoch" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    authority.epoch=0
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==27 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime changed_epoch" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    authority.epoch=8
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==27 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime changed_mapping" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    authority.map_generation=4
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==27 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime changed_session" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    authority.session=8
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==27 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime authority_unverified" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    authority.verified=false
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==27 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime wrong_device" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    authority.physical=25
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==27 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime wrong_room" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    authority.co2_addr=19
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==27 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime wrong_policy_generation" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    authority.policy_generation=43
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==27 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime expired_policy" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    authority.policy_until=1000
+    proof.policy_until=1000
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==27 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime no_profile" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.profile_verified=false
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==28 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime no_mapping" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.mapping_verified=false
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==28 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime no_transport" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.transport_verified=false
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==28 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime no_correlation" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.correlation_verified=false
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==28 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime no_sensor_presence" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.sensor_presence_verified=false
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==28 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime same_request" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.rh_req=h.co2_req
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==28 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime wrong_rh_address" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.rh_addr=14
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==28 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime wrong_profile_revision" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.profile_revision=7
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==28 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime wrong_clock" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.clock=6
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==28 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime wrong_sequence" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.seq=102
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==28 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime future_capture" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.co2_capture=1001
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==29 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime skew" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.co2_capture=996
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==29 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime hard_age" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.co2_capture=971
+    h.rh_capture=970
+    r.capture=970
+    x.capture=970
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==29 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime invalid_frame" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.co2_frame[1]=0
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==30 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime short_rh" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.rh_len=10
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==30 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime rh_over_range" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.rh_frame[10]=101
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==30 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime co2_zero" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.co2_frame[9]=0
+    h.co2_frame[10]=0
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==30 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime co2_policy_range" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    authority.co2_max=999
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==30 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime co2_projection" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    x.co2=1001
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==31 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime rh_projection" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    x.rh=5001
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==31 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime desired_policy_smuggle" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    x.co2_high=900
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==32 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime safety_smuggle" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    x.frost=true
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==32 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime safety_frost" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    x.frost=true
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==18 && v.proposal.domain_status==2 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime safety_stove" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    x.stove_hold=true
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==18 && v.proposal.domain_status==2 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime safety_installer" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    x.installer_certified=false
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==18 && v.proposal.domain_status==4 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime sensor_quality" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    x.co2_quality=1
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==31 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime sensor_missing" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    x.rh_present=false
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==31 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.receipt==0 && v.epoch==0 && v.map_generation==0 && v.policy_generation==0 && v.co2==0 && v.rh==0 && v.observation_expiry==0
+}
+
+test "zehnder runtime co2_boost" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==1 && v.proposal.op==2 && v.proposal.expires==1020 && v.proposal.physical==22 && v.receipt==77 && v.epoch==7 && v.map_generation==3 && v.policy_generation==42 && v.co2==1000 && v.rh==5000 && v.observation_expiry==1020
+}
+
+test "zehnder runtime humidity_boost" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.co2_frame[9]=3
+    h.co2_frame[10]=82
+    h.rh_frame[10]=60
+    x.co2=850
+    x.rh=6000
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==1 && v.proposal.op==2 && v.co2==850 && v.rh==6000 && v.proposal.expires==1020
+}
+
+test "zehnder runtime base_not_stop" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    h.co2_frame[9]=3
+    h.co2_frame[10]=32
+    h.rh_frame[10]=45
+    x.co2=800
+    x.rh=4500
+    x.current=2
+    x.pending_target=1
+    proof=zehnder_runtime_receipt(r,c,h,x)
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==1 && v.proposal.op==1 && v.co2==800 && v.rh==4500 && v.proposal.expires==1020
+}
+
+test "zehnder runtime policy_expiry" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    leased.kind=5
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_vent()
+    let b=runtime_config_fixture(5,1,22,100)
+    let h=zehnder_runtime_read()
+    let proof=zehnder_runtime_receipt(r,c,h,x)
+    let authority=zehnder_runtime_authority()
+    let expected=77u64
+    authority.policy_until=1005
+    proof.policy_until=1005
+    let v=runtime_zehnder_observation(r,b,1,leased,c,e,x,h,proof,expected,authority)
+    assert v.proposal.status==1 && v.proposal.op==2 && v.proposal.expires==1005 && v.observation_expiry==1020
+}
