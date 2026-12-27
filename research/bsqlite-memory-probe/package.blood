@@ -1,8 +1,9 @@
 Package {
     name: "snapshot_sqlite_probe",
     src: ".",
+    entry: "snapshot_sqlite_probe.main",
     toolchain: "0.0.23",
-    caps: [.Clock,.Fs,.Stdio],
+    caps: [.Clock,.Fs,.Stdio,.Env],
     test_caps: [.Env],
     deps: [
         Dep { name: "sql", source: .Blood, caps: [.Clock] },

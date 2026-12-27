@@ -267,3 +267,71 @@ test "native_file_receipt_exact_and_full_reopen" {
         }
     }
 }
+
+// Dedicated hosted fixture program, not product executable.
+priv fn interop_old()->bool needs {sql.Db} fails {sql.Error} {
+    return sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint WHERE id=1 AND rev=1 AND fence=1 AND digest='old'",[])?==1 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint",[])?==1 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM cursors WHERE (ch=1 AND seq=80) OR (ch=2 AND seq=90)",[])?==2 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM cursors",[])?==2 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])?==0
+}
+priv fn interop_new()->bool needs {sql.Db} fails {sql.Error} {
+    return sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint WHERE id=1 AND rev=2 AND fence=2 AND digest='new'",[])?==1 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint",[])?==1 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM cursors WHERE (ch=1 AND seq=81) OR (ch=2 AND seq=91)",[])?==2 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM cursors",[])?==2 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM receipts WHERE attempt='A' AND rev=2",[])?==1 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])?==1
+}
+priv fn interop_cas() needs {sql.Db} fails {sql.Error} {
+    let n=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+        if tx.scalar<i64>(sql.frag("SELECT COUNT(*) FROM checkpoint WHERE id=1 AND rev=1 AND fence=1 AND digest='old'"))?!=1 ||
+           tx.scalar<i64>(sql.frag("SELECT COUNT(*) FROM checkpoint"))?!=1 ||
+           tx.scalar<i64>(sql.frag("SELECT COUNT(*) FROM cursors WHERE (ch=1 AND seq=80) OR (ch=2 AND seq=90)"))?!=2 ||
+           tx.scalar<i64>(sql.frag("SELECT COUNT(*) FROM cursors"))?!=2 ||
+           tx.scalar<i64>(sql.frag("SELECT COUNT(*) FROM receipts"))?!=0 {fail sql.Error.Usage}
+        let a=tx.exec(sql.frag("UPDATE checkpoint SET rev=2,fence=2,digest='new' WHERE id=1 AND rev=1 AND fence=1 AND digest='old'"))?
+        let b=tx.exec(sql.frag("UPDATE cursors SET seq=81 WHERE ch=1 AND seq=80"))?
+        let c=tx.exec(sql.frag("UPDATE cursors SET seq=91 WHERE ch=2 AND seq=90"))?
+        let d=tx.exec(sql.frag("INSERT INTO receipts VALUES('A',2)"))?
+        if a!=1 || b!=1 || c!=1 || d!=1 {fail sql.Error.Usage}
+        a
+    })?
+    if n!=1 {fail sql.Error.Usage}
+}
+pub fn main()->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Clock,std.sys.Stdio} {
+    let .Some(mode)=std.sys.Env.arg(0u64) else {return 2}
+    if std.sys.Env.arg(1u64) is .Some(_) || (mode!="CREATE" && mode!="CAS" && mode!="CHECK") {return 2}
+    try {
+        let cwd=std.sys.Fs.lstat(".")?
+        if !(cwd.kind is std.sys.FileKind.Dir) || (cwd.mode & 63u16)!=0u16 {return 2}
+        let marker=std.sys.Fs.lstat("fixture.marker")?
+        if !(marker.kind is std.sys.FileKind.File) || marker.nlink!=1 || marker.len>64 || (marker.mode & 63u16)!=0u16 {return 2}
+        if std.sys.Fs.read_text("fixture.marker")?!="CAVE_SQLITE_INTEROP_V1:\n" {return 2}
+        let exists=std.sys.Fs.exists("fixture.sqlite")?
+        if mode=="CREATE" && exists {return 2}
+        if mode!="CREATE" {
+            if !exists {return 2}
+            let st=std.sys.Fs.lstat("fixture.sqlite")?
+            if !(st.kind is std.sys.FileKind.File) || st.nlink!=1 || st.len>1048576u64 || (st.mode & 63u16)!=0u16 {return 2}
+        }
+        if std.sys.Fs.exists("fixture.sqlite-wal")? || std.sys.Fs.exists("fixture.sqlite-shm")? || std.sys.Fs.exists("fixture.sqlite-journal")? {return 2}
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open("fixture.sqlite",.{})} {
+            configure_file()?
+            if mode=="CREATE" {
+                setup()?
+                if !interop_old()? {fail sql.Error.Usage}
+            } else if mode=="CAS" {
+                interop_cas()?
+                if !interop_new()? {fail sql.Error.Usage}
+            } else {
+                if !interop_new()? {fail sql.Error.Usage}
+            }
+            let cp=sql.sqlite.Sqlite.wal_checkpoint_mode(.Full)?
+            if cp.busy!=0 || cp.log<0 || cp.log!=cp.checkpointed {fail sql.Error.Usage}
+        }
+        std.sys.Stdio.write_out("SUCCESS\n")?
+        0
+    } catch { _=>1 }
+}
