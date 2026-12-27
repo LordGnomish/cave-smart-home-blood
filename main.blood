@@ -7157,7 +7157,6 @@ test "hue bound non_dimmable_spurious" {
 // receipt/mapping attestations are conditional input; no TLS implementation,
 // physical power inference, command, or target-side receipt consumption.
 @derive(Copy)
-@derive(Copy)
 struct HueRuntimeAuthority {verified:bool,pair_epoch:u64,policy_generation:u64,policy_until:u64,controller:u64,physical:u64,binding:u64,registry:u64}
 @derive(Copy)
 struct HueRuntimeReceipt {verified:bool,id:u64,mapping_verified:bool,mapped_profile:u64,mapped_revision:u64,generation:u64,registry:u64,config_digest:[u64;4],candidate_hash:[u64;4],state_hash:[u64;4],snapshot_revision:u64,snapshot_fence:u64,loop_id:u64,lease_id:u64,lease_fence:u64,report:HueBoundInput,pair_epoch:u64,policy_generation:u64,policy_until:u64,intent:LightingInput}
