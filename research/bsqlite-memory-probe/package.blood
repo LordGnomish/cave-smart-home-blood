@@ -1,0 +1,12 @@
+Package {
+    name: "snapshot_sqlite_probe",
+    src: ".",
+    toolchain: "0.0.23",
+    caps: [.Clock,.Fs,.Stdio],
+    test_caps: [],
+    deps: [
+        Dep { name: "sql", source: .Blood, caps: [.Clock] },
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock,.Fs,.Stdio] }
+    ],
+    grants: [Grant { via: ["sql.sqlite","bsqlite"], caps: [.Clock,.Fs,.Stdio] }]
+}

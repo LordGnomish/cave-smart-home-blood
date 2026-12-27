@@ -1,0 +1,125 @@
+namespace snapshot_sqlite_probe
+
+// Native capability probe ONLY. Memory + MemFs, no file-backed DB or real storage.
+@derive(Copy, Eq, Show)
+priv struct ProbeAbort { priv code:i64 }
+
+priv fn setup() needs {sql.Db} fails {sql.Error} {
+    sql.exec_script("""
+        CREATE TABLE checkpoint(id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, fence INTEGER NOT NULL, digest TEXT NOT NULL);
+        INSERT INTO checkpoint VALUES(1,1,1,'old');
+        CREATE TABLE cursors(ch INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
+        INSERT INTO cursors VALUES(1,80),(2,90);
+        CREATE TABLE receipts(attempt TEXT PRIMARY KEY, rev INTEGER NOT NULL);
+    """)?
+}
+test "memory typed roundtrip" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint WHERE id=?",[sql.int(1)])?==1
+            assert sql.scalar<str>("SELECT digest FROM checkpoint WHERE id=?",[sql.int(1)])?=="old"
+        }
+    }
+}
+test "memory one CAS update commits all rows" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let changed=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+                let n=tx.exec(sql.frag("UPDATE checkpoint SET rev=2,fence=2,digest='new' WHERE id=1 AND rev=1 AND fence=1 AND digest='old'"))?
+                assert n==1
+                let _=tx.exec(sql.frag("UPDATE cursors SET seq=seq+1"))?
+                let _=tx.exec(sql.frag("INSERT INTO receipts VALUES('A',2)"))?
+                n
+            })?
+            assert changed==1
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==2
+            assert sql.scalar<i64>("SELECT SUM(seq) FROM cursors",[])?==172
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])?==1
+        }
+    }
+}
+test "memory stale CAS zero affected" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let got=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+                tx.exec(sql.frag("UPDATE checkpoint SET rev=2 WHERE id=1 AND rev=0 AND fence=0 AND digest='old'"))?
+            })?
+            assert got==0
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==1
+        }
+    }
+}
+test "memory rollback after checkpoint and one cursor" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let aborted:i64=try {
+                sql.tx_write(|mut tx:sql.Tx| -> () {
+                    let _=tx.exec(sql.frag("UPDATE checkpoint SET rev=2,fence=2,digest='new'"))?
+                    let _=tx.exec(sql.frag("UPDATE cursors SET seq=81 WHERE ch=1"))?
+                    fail ProbeAbort {code:99}
+                })?
+                0
+            } catch {ProbeAbort {code}=>code,_=>?}
+            assert aborted==99
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==1
+            assert sql.scalar<i64>("SELECT SUM(seq) FROM cursors",[])?==170
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])?==0
+        }
+    }
+}
+test "memory deferred foreign-key failure rolls back" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            sql.exec_script("CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE c(pid INT REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED)")?
+            let res=try sql.tx(|mut tx:sql.Tx| -> () {
+                let _=tx.exec(sql.frag("INSERT INTO c(pid) VALUES(123)"))?
+            })
+            assert res is .Err(sql.Error.ForeignKeyViolation)
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM c",[])?==0
+        }
+    }
+}
+test "memory duplicate receipt aborts mutation" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let _=sql.exec("INSERT INTO receipts VALUES('A',1)",[])?
+            let res=try sql.tx_write(|mut tx:sql.Tx| -> () {
+                let _=tx.exec(sql.frag("UPDATE checkpoint SET rev=2"))?
+                let _=tx.exec(sql.frag("INSERT INTO receipts VALUES('A',2)"))?
+            })
+            assert res is .Err(sql.Error.UniqueViolation)
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==1
+            assert sql.scalar<i64>("SELECT rev FROM receipts WHERE attempt='A'",[])?==1
+        }
+    }
+}
+test "memory scopes isolated" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let _=sql.exec("UPDATE checkpoint SET rev=9",[])?
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==9
+        }
+        provide {sql.sqlite.Memory} {
+            setup()?
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==1
+        }
+    }
+}
+test "memory same revision but wrong digest denied" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let changed=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+                tx.exec(sql.frag("UPDATE checkpoint SET rev=2 WHERE id=1 AND rev=1 AND fence=1 AND digest='forged'"))?
+            })?
+            assert changed==0
+            assert sql.scalar<str>("SELECT digest FROM checkpoint",[])?=="old"
+        }
+    }
+}
