@@ -1,0 +1,179 @@
+namespace protect_fixture;
+priv const MAX_LINE: u64=8192
+priv fn exact(v: std.json.Value, names: [str]) -> bool {
+    match v {
+        .Object { keys, .. } => {
+            if keys.len()!=names.len() { return false }
+            for i in 0..keys.len() {
+                let found: bool=false
+                for j in 0..names.len() {
+                    if keys.get(i)==names[j] { found=true }
+                }
+                if !found { return false }
+                for j in 0..i {
+                    if keys.get(i)==keys.get(j) { return false }
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+priv fn f(v: std.json.Value,k: str) -> std.json.Value { v.get(k) ?? .Null }
+priv fn txt(v: std.json.Value,k: str) -> str { f(v,k).as_str() ?? "" }
+priv fn int(v: std.json.Value,k: str) -> i64 { f(v,k).as_i64() ?? -1 }
+priv fn boolean(v: std.json.Value,k: str) -> bool { f(v,k).as_bool() ?? false }
+priv fn result(code: i64) -> str {
+    let line: str = r#"{"decision":"#
+    line.push(std.json.encode(code))
+    line.push("}")
+    line
+}
+priv fn event_kind(v: str) -> bool { v=="motion" || v=="person" || v=="vehicle" }
+priv fn is_status(v: str) -> bool { v=="connected" || v=="connecting" || v=="disconnected" }
+priv fn decide(v: std.json.Value) -> i64 {
+    if !exact(v,["source","context","record"]) || txt(v,"source")!="synthetic-protect-v1" { return 1 }
+    let ctx=f(v,"context")
+    let rec=f(v,"record")
+    if !exact(ctx,["source_verified","scope_allowed","privacy_allowed","stream_healthy","capability_enabled","now_ms","camera","last_sequence","previous_id","previous_camera","previous_kind","previous_start_ms","previous_open"]) { return 1 }
+    if !exact(rec,["operation","camera","sequence","observed_ms","state","kind","event_id","start_ms","end_ms"]) { return 1 }
+    for k in ["source_verified","scope_allowed","privacy_allowed","stream_healthy","capability_enabled","previous_open"] {
+        if !(f(ctx,k).as_bool() is .Some(_)) { return 1 }
+    }
+    for k in ["now_ms","camera","last_sequence","previous_id","previous_camera","previous_start_ms"] {
+        if int(ctx,k)<0 { return 1 }
+    }
+    if !f(ctx,"previous_kind").is_str() { return 1 }
+    for k in ["camera","sequence","observed_ms","event_id","start_ms","end_ms"] {
+        if int(rec,k)<0 { return 1 }
+    }
+    for k in ["operation","state","kind"] {
+        if !f(rec,k).is_str() { return 1 }
+    }
+    // Fixtures inject trusted facts for this pure policy; production must not trust raw fields.
+    if !boolean(ctx,"source_verified") || !boolean(ctx,"scope_allowed") || !boolean(ctx,"privacy_allowed") || !boolean(ctx,"stream_healthy") { return 2 }
+    let camera=int(rec,"camera")
+    if (camera!=1 && camera!=2) || camera!=int(ctx,"camera") { return 3 }
+    let now=int(ctx,"now_ms")
+    let seen=int(rec,"observed_ms")
+    if now<=0 || seen<=0 || seen>now || now-seen>30000 { return 4 }
+    let previous_id=int(ctx,"previous_id")
+    let previous_camera=int(ctx,"previous_camera")
+    let previous_kind=txt(ctx,"previous_kind")
+    let previous_start=int(ctx,"previous_start_ms")
+    if previous_id==0 {
+        if previous_camera!=0 || previous_kind!="none" || previous_start!=0 || boolean(ctx,"previous_open") { return 1 }
+    } else {
+        if previous_id>1000000000 || (previous_camera!=1 && previous_camera!=2) || !event_kind(previous_kind) || previous_start<=0 || previous_start>now { return 1 }
+    }
+    let seq=int(rec,"sequence")
+    let last=int(ctx,"last_sequence")
+    if seq<=0 || seq<=last || seq-last!=1 { return 5 }
+    let op=txt(rec,"operation")
+    let kind=txt(rec,"kind")
+    let state=txt(rec,"state")
+    let id=int(rec,"event_id")
+    let start=int(rec,"start_ms")
+    let end=int(rec,"end_ms")
+    if op=="status" {
+        if !is_status(state) || kind!="none" || id!=0 || start!=0 || end!=0 { return 6 }
+        return 0
+    }
+    if op!="add" && op!="update" { return 6 }
+    if state!="unknown" || !event_kind(kind) || !boolean(ctx,"capability_enabled") || id<=0 || id>1000000000 { return 6 }
+    if start<=0 || start>seen || (end!=0 && (end<start || end>seen)) { return 4 }
+    let prev=int(ctx,"previous_id")
+    if op=="add" {
+        if prev!=0 || end!=0 { return 7 }
+        if seen-start>120000 { return 4 }
+    } else {
+        if prev!=id || camera!=int(ctx,"previous_camera") || kind!=txt(ctx,"previous_kind") || start!=int(ctx,"previous_start_ms") || !boolean(ctx,"previous_open") || end==0 { return 7 }
+        if seen-end>120000 { return 4 }
+    }
+    0
+}
+priv fn handle(bytes: [u8]) -> str {
+    if bytes.len()>MAX_LINE { return result(1) }
+    let parsed: Option<std.json.Value> = try {
+        std.bytes.validate_utf8(bytes)?
+        .Some(std.json.decode_value_bytes(bytes,8)?)
+    } catch { std.Malformed { .. } => .None, std.json.Bad { .. } => .None }
+    let .Some(v)=parsed else { return result(1) }
+    result(decide(v))
+}
+priv fn emit(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(line)?
+    std.sys.Stdio.write_out(b"\n")?
+}
+priv fn serve() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let chunk=std.bytes.Bytes.with_capacity(8192)
+    let line=std.bytes.Bytes.with_capacity(MAX_LINE)
+    let overflow: bool=false
+    loop {
+        chunk.clear()
+        if std.sys.Stdio.read_in(mut chunk)?==0 {
+            if overflow || line.len()>0 { emit(result(1))? }
+            break
+        }
+        for i in 0..chunk.len() {
+            let b=chunk.view_of()[i]
+            if b=='\n' {
+                if overflow { emit(result(1))? }
+                else { emit(handle(line.view_of()))? }
+                line.clear()
+                overflow=false
+            } else if !overflow {
+                if line.len()==MAX_LINE {
+                    overflow=true
+                    line.clear()
+                } else { line.push_byte(b) }
+            }
+        }
+    }
+}
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    try { serve()?; 0 } catch { e => { std.sys.Stdio.eprintln("fixture I/O failed"); 1 } }
+}
+
+test "status-connected" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":0,\"previous_camera\":0,\"previous_kind\":\"none\",\"previous_start_ms\":0,\"previous_open\":false},\"record\":{\"operation\":\"status\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"connected\",\"kind\":\"none\",\"event_id\":0,\"start_ms\":0,\"end_ms\":0}}") == result(0)
+}
+test "status-connecting" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":0,\"previous_camera\":0,\"previous_kind\":\"none\",\"previous_start_ms\":0,\"previous_open\":false},\"record\":{\"operation\":\"status\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"connecting\",\"kind\":\"none\",\"event_id\":0,\"start_ms\":0,\"end_ms\":0}}") == result(0)
+}
+test "status-disconnected" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":0,\"previous_camera\":0,\"previous_kind\":\"none\",\"previous_start_ms\":0,\"previous_open\":false},\"record\":{\"operation\":\"status\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"disconnected\",\"kind\":\"none\",\"event_id\":0,\"start_ms\":0,\"end_ms\":0}}") == result(0)
+}
+test "camera-2" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":2,\"last_sequence\":10,\"previous_id\":0,\"previous_camera\":0,\"previous_kind\":\"none\",\"previous_start_ms\":0,\"previous_open\":false},\"record\":{\"operation\":\"status\",\"camera\":2,\"sequence\":11,\"observed_ms\":999000,\"state\":\"connected\",\"kind\":\"none\",\"event_id\":0,\"start_ms\":0,\"end_ms\":0}}") == result(0)
+}
+test "event-person" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":0,\"previous_camera\":0,\"previous_kind\":\"none\",\"previous_start_ms\":0,\"previous_open\":false},\"record\":{\"operation\":\"add\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"unknown\",\"kind\":\"person\",\"event_id\":17,\"start_ms\":998000,\"end_ms\":0}}") == result(0)
+}
+test "event-motion" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":0,\"previous_camera\":0,\"previous_kind\":\"none\",\"previous_start_ms\":0,\"previous_open\":false},\"record\":{\"operation\":\"add\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"unknown\",\"kind\":\"motion\",\"event_id\":17,\"start_ms\":998000,\"end_ms\":0}}") == result(0)
+}
+test "event-vehicle" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":0,\"previous_camera\":0,\"previous_kind\":\"none\",\"previous_start_ms\":0,\"previous_open\":false},\"record\":{\"operation\":\"add\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"unknown\",\"kind\":\"vehicle\",\"event_id\":17,\"start_ms\":998000,\"end_ms\":0}}") == result(0)
+}
+test "event-close" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":17,\"previous_camera\":1,\"previous_kind\":\"person\",\"previous_start_ms\":998000,\"previous_open\":true},\"record\":{\"operation\":\"update\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"unknown\",\"kind\":\"person\",\"event_id\":17,\"start_ms\":998000,\"end_ms\":998999}}") == result(0)
+}
+test "wrong-context" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":\"true\",\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":0,\"previous_camera\":0,\"previous_kind\":\"none\",\"previous_start_ms\":0,\"previous_open\":false},\"record\":{\"operation\":\"status\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"connected\",\"kind\":\"none\",\"event_id\":0,\"start_ms\":0,\"end_ms\":0}}") == result(1)
+}
+test "record-face" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":0,\"previous_camera\":0,\"previous_kind\":\"none\",\"previous_start_ms\":0,\"previous_open\":false},\"record\":{\"operation\":\"status\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"connected\",\"kind\":\"none\",\"event_id\":0,\"start_ms\":0,\"end_ms\":0,\"face\":\"fictional\"}}") == result(1)
+}
+test "sequence-10" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":0,\"previous_camera\":0,\"previous_kind\":\"none\",\"previous_start_ms\":0,\"previous_open\":false},\"record\":{\"operation\":\"status\",\"camera\":1,\"sequence\":10,\"observed_ms\":999000,\"state\":\"connected\",\"kind\":\"none\",\"event_id\":0,\"start_ms\":0,\"end_ms\":0}}") == result(5)
+}
+test "event-start-stale" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":0,\"previous_camera\":0,\"previous_kind\":\"none\",\"previous_start_ms\":0,\"previous_open\":false},\"record\":{\"operation\":\"add\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"unknown\",\"kind\":\"person\",\"event_id\":17,\"start_ms\":878999,\"end_ms\":0}}") == result(4)
+}
+test "duplicate-id" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":17,\"previous_camera\":1,\"previous_kind\":\"person\",\"previous_start_ms\":998000,\"previous_open\":true},\"record\":{\"operation\":\"add\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"unknown\",\"kind\":\"person\",\"event_id\":17,\"start_ms\":998000,\"end_ms\":0}}") == result(7)
+}
+test "update-kind" {
+    assert handle(b"{\"source\":\"synthetic-protect-v1\",\"context\":{\"source_verified\":true,\"scope_allowed\":true,\"privacy_allowed\":true,\"stream_healthy\":true,\"capability_enabled\":true,\"now_ms\":1000000,\"camera\":1,\"last_sequence\":10,\"previous_id\":17,\"previous_camera\":1,\"previous_kind\":\"person\",\"previous_start_ms\":998000,\"previous_open\":true},\"record\":{\"operation\":\"update\",\"camera\":1,\"sequence\":11,\"observed_ms\":999000,\"state\":\"unknown\",\"kind\":\"motion\",\"event_id\":17,\"start_ms\":998000,\"end_ms\":998999}}") == result(7)
+}

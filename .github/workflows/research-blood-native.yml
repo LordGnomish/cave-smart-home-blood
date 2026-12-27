@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [compiler-smoke, application-native]
+        lane: [compiler-smoke, application-native, protect-fixture-native]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -53,6 +53,45 @@ jobs:
             "$blood" --version
             sha256sum "$blood"
           } | tee "$evidence/identity.txt"
+          if [ "$LANE" = protect-fixture-native ]; then
+            cd "$GITHUB_WORKSPACE/research/protect-fixture"
+            test -f package.blood && test -f main.blood && test -f conformance.py && test -f contract.json && test -f fixtures.json && test -f README.md
+            "$blood" pkg lock
+            export BLOOD_NO_VERDICT_CACHE=1
+            "$blood" test main.blood --list 2>&1 | tee "$evidence/protect-test-discovery.txt"
+            python3 - "$evidence/protect-test-discovery.txt" <<'PY'
+          import pathlib,re,sys
+          data=pathlib.Path(sys.argv[1]).read_text()
+          names=re.findall(r'(?m)^protect_fixture\.(.+) \(depth 0, Direct\) native$',data)
+          expected=['camera-2','duplicate-id','event-close','event-motion','event-person','event-start-stale','event-vehicle','record-face','sequence-10','status-connected','status-connecting','status-disconnected','update-kind','wrong-context']
+          if names != expected or not re.search(r'(?m)^ok listed=14 picked=14 executed=0 passed=0 failed=0 skipped=0 refused=0\s*$',data):
+              raise SystemExit(f'Protect test discovery mismatch: {names!r}')
+          PY
+            "$blood" check 2>&1 | tee "$evidence/protect-check.txt"
+            "$blood" lint 2>&1 | tee "$evidence/protect-lint.txt"
+            "$blood" test main.blood --engine native 2>&1 | tee "$evidence/protect-native-tests.txt"
+            python3 - "$evidence/protect-native-tests.txt" <<'PY'
+          import pathlib,re,sys
+          rows=re.findall(r'(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$',pathlib.Path(sys.argv[1]).read_text())
+          if len(rows)!=1 or tuple(map(int,rows[0]))!=(0,14,14,14,0,0,0):
+              raise SystemExit(f'Protect native execution mismatch: {rows!r}')
+          PY
+            exe="$tmp/protect-fixture"
+            "$blood" build --dev -o "$exe" 2>&1 | tee "$evidence/protect-native-build.txt"
+            test -x "$exe"
+            file "$exe" | tee "$evidence/protect-native-file.txt"
+            grep -Eq 'ELF 64-bit LSB (pie )?executable, x86-64' "$evidence/protect-native-file.txt"
+            sha256sum main.blood package.blood conformance.py contract.json fixtures.json README.md "$exe" | tee "$evidence/protect-fixture-sha256.txt"
+            timeout 30s python3 -I conformance.py "$exe" | tee "$evidence/protect-conformance.json"
+            python3 - "$evidence/protect-conformance.json" <<'PY'
+          import json,pathlib,sys
+          result=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          if result != {'total':87,'pass':87,'failures':[]}:
+              raise SystemExit(f'Protect process gate mismatch: {result!r}')
+          PY
+            # This independent fixture-only lane must not run application/provider code.
+            exit 0
+          fi
           if [ "$LANE" = compiler-smoke ]; then
             cd "$tmp"
             "$blood" new smoke
