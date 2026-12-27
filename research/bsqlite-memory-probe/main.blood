@@ -340,3 +340,295 @@ pub fn main()->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Clock,std.sys.Stdio} {
         }
     }
 }
+
+ // Synthetic durable local proposal consumption. No actual device, independent authority, target execution, or power-loss claim.
+ priv struct ConsumeArgs {
+   scope:i64, attempt:str, emission:str, expected_rev:i64, expected_hash:str, next_hash:str,
+   cfg:i64, cfg_hash:str, receipt:str, snap:i64, snapshot_fence:i64, lease:i64, lease_fence:i64, obs:i64,
+   now:i64, expires:i64
+ }
+ priv fn consume_setup() needs {sql.Db} fails {sql.Error} {
+   sql.exec_script("""
+   CREATE TABLE authority(scope INTEGER PRIMARY KEY, rev INTEGER NOT NULL, digest TEXT NOT NULL, cfg INTEGER NOT NULL, cfg_hash TEXT NOT NULL, receipt TEXT NOT NULL, snap INTEGER NOT NULL, sf INTEGER NOT NULL, lease INTEGER NOT NULL, lf INTEGER NOT NULL, obs INTEGER NOT NULL, consumed_snap INTEGER NOT NULL, consumed_sf INTEGER NOT NULL, consumed_obs INTEGER NOT NULL, valid_until INTEGER NOT NULL, safe INTEGER NOT NULL, cutover INTEGER NOT NULL, known INTEGER NOT NULL);
+   INSERT INTO authority VALUES(1,30,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',2,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc','dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',11,21,5,7,101,10,20,100,1050,1,0,1);
+   CREATE TABLE consumption(attempt TEXT PRIMARY KEY, scope INTEGER NOT NULL REFERENCES authority(scope), emission TEXT NOT NULL, old_rev INTEGER NOT NULL, old_hash TEXT NOT NULL, next_rev INTEGER NOT NULL, next_hash TEXT NOT NULL, cfg INTEGER NOT NULL, cfg_hash TEXT NOT NULL, receipt TEXT NOT NULL, snap INTEGER NOT NULL, sf INTEGER NOT NULL, lease INTEGER NOT NULL, lf INTEGER NOT NULL, obs INTEGER NOT NULL, expires INTEGER NOT NULL, UNIQUE(scope,emission), UNIQUE(scope,cfg,snap), UNIQUE(scope,cfg,sf), UNIQUE(scope,cfg,obs));
+   """)?
+ }
+ priv fn consume_args()->ConsumeArgs {return ConsumeArgs {scope:1,attempt:"attempt-a",emission:"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",expected_rev:30,expected_hash:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",next_hash:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",cfg:2,cfg_hash:"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",receipt:"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",snap:11,snapshot_fence:21,lease:5,lease_fence:7,obs:101,now:1001,expires:1040}}
+ // Returns 1 new local durable consumption; 2 historical exact receipt read (no mutation); 3 conflict/invalid; 4 stale/expired. Errors are unknown/no success; caller reconciles exact receipt. A test-only injection rolls back after head CAS.
+ priv fn consume_apply(x:ConsumeArgs,abort_after_head:bool)->i64 needs {sql.Db} fails {sql.Error,ProbeAbort} {
+   if x.scope<=0 || x.attempt.len()==0 || x.attempt.len()>64 || x.emission.len()!=64 || x.expected_hash.len()!=64 || x.next_hash.len()!=64 || x.cfg_hash.len()!=64 || x.receipt.len()!=64 || x.expected_hash==x.next_hash || x.expected_rev<=0 || x.expected_rev==9223372036854775807i64 || x.cfg<=0 || x.snap<=0 || x.snapshot_fence<=0 || x.lease<=0 || x.lease_fence<=0 || x.obs<=0 || x.now<0 || x.expires<=0 {return 3}
+   let next_rev=x.expected_rev+1
+   return sql.tx_write(|mut tx:sql.Tx| -> i64 {
+      let exists=tx.scalar<i64>(sql"SELECT COUNT(*) FROM consumption WHERE attempt=${x.attempt}")?
+      if exists!=0 {
+         let exact=tx.scalar<i64>(sql"SELECT COUNT(*) FROM consumption WHERE attempt=${x.attempt} AND scope=${x.scope} AND emission=${x.emission} AND old_rev=${x.expected_rev} AND old_hash=${x.expected_hash} AND next_rev=${next_rev} AND next_hash=${x.next_hash} AND cfg=${x.cfg} AND cfg_hash=${x.cfg_hash} AND receipt=${x.receipt} AND snap=${x.snap} AND sf=${x.snapshot_fence} AND lease=${x.lease} AND lf=${x.lease_fence} AND obs=${x.obs} AND expires=${x.expires}")?
+         return if exact==1 {2} else {3}
+      }
+      if tx.scalar<i64>(sql"SELECT COUNT(*) FROM consumption WHERE scope=${x.scope} AND (emission=${x.emission} OR (cfg=${x.cfg} AND (snap=${x.snap} OR sf=${x.snapshot_fence} OR obs=${x.obs})))")?!=0 {return 3}
+      if x.now>=x.expires {return 4}
+      let changed=tx.exec(sql"UPDATE authority SET rev=${next_rev},digest=${x.next_hash},consumed_snap=${x.snap},consumed_sf=${x.snapshot_fence},consumed_obs=${x.obs} WHERE scope=${x.scope} AND rev=${x.expected_rev} AND digest=${x.expected_hash} AND cfg=${x.cfg} AND cfg_hash=${x.cfg_hash} AND receipt=${x.receipt} AND snap=${x.snap} AND sf=${x.snapshot_fence} AND lease=${x.lease} AND lf=${x.lease_fence} AND obs=${x.obs} AND consumed_snap<${x.snap} AND consumed_sf<${x.snapshot_fence} AND consumed_obs<${x.obs} AND valid_until>${x.now} AND valid_until>=${x.expires} AND safe=1 AND cutover=0 AND known=1")?
+      if changed==0 {return 4}
+      if changed!=1 {fail sql.Error.Usage}
+      if abort_after_head {fail ProbeAbort {code:77}}
+      let inserted=tx.exec(sql"INSERT INTO consumption VALUES(${x.attempt},${x.scope},${x.emission},${x.expected_rev},${x.expected_hash},${next_rev},${x.next_hash},${x.cfg},${x.cfg_hash},${x.receipt},${x.snap},${x.snapshot_fence},${x.lease},${x.lease_fence},${x.obs},${x.expires})")?
+      if inserted!=1 {fail sql.Error.Usage}
+      return 1
+   })?
+ }
+ priv fn consume_old() needs {sql.Db} fails {sql.Error} {
+   assert sql.scalar<i64>("SELECT COUNT(*) FROM authority WHERE scope=1 AND rev=30 AND digest='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' AND consumed_snap=10 AND consumed_sf=20 AND consumed_obs=100",[])?==1
+   assert sql.scalar<i64>("SELECT COUNT(*) FROM consumption",[])?==0
+ }
+ priv fn consume_new() needs {sql.Db} fails {sql.Error} {
+   assert sql.scalar<i64>("SELECT COUNT(*) FROM authority WHERE scope=1 AND rev=31 AND digest='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' AND consumed_snap=11 AND consumed_sf=21 AND consumed_obs=101",[])?==1
+   assert sql.scalar<i64>("SELECT COUNT(*) FROM consumption WHERE attempt='attempt-a' AND old_rev=30 AND next_rev=31 AND snap=11 AND sf=21 AND lease=5 AND lf=7 AND obs=101 AND expires=1040",[])?==1
+   assert sql.scalar<i64>("SELECT COUNT(*) FROM consumption",[])?==1
+ }
+ 
+test "consume success" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   
+   assert consume_apply(x,false)?==1i64
+   consume_new()?
+  }
+ }
+}
+
+test "consume wrong_authority_revision" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.expected_rev=29
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_authority_hash" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.expected_hash="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_config_generation" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.cfg=3
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_config_hash" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.cfg_hash="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_receipt" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.receipt="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_snapshot" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.snap=12
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_snapshot_fence" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.snapshot_fence=22
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_lease" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.lease=6
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_lease_fence" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.lease_fence=8
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_obs" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.obs=102
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_scope" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.scope=2
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume expired" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.now=x.expires
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume authority_deadline_shorter" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.expires=1051
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume rev_overflow" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.expected_rev=9223372036854775807i64
+   assert consume_apply(x,false)?==3i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume historical exact read with expired retry" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   assert consume_apply(x,false)?==1
+   x.now=2000
+   assert consume_apply(x,false)?==2
+   consume_new()?
+  }
+ }
+}
+test "consume conflicting attempt and duplicate emission" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   assert consume_apply(x,false)?==1
+   x.emission="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   assert consume_apply(x,false)?==3
+   x=consume_args()
+   x.attempt="attempt-b"
+   assert consume_apply(x,false)?==3
+   consume_new()?
+  }
+ }
+}
+test "consume safety and cutover current state" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let _=sql.exec("UPDATE authority SET safe=0",[])?
+   assert consume_apply(consume_args(),false)?==4
+   let _=sql.exec("UPDATE authority SET safe=1,cutover=1",[])?
+   assert consume_apply(consume_args(),false)?==4
+   let _=sql.exec("UPDATE authority SET cutover=0,known=0",[])?
+   assert consume_apply(consume_args(),false)?==4
+   consume_old()?
+  }
+ }
+}
+test "consume file rollback and reopen" {
+ provide {std.sys.SystemFs,std.sys.SystemEnv} {
+  let dir=std.r#test.TempDir.with_prefix("consume-blood-probe")?
+  defer std.r#test.TempDir.close_quiet(move dir)
+  let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+  provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+   configure_file()?
+   consume_setup()?
+   let aborted:i64=try {
+    consume_apply(consume_args(),true)?
+   } catch {ProbeAbort {code}=>code,_=>?}
+   assert aborted==77
+   consume_old()?
+  }
+  provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {configure_file()?
+   consume_old()?
+   assert consume_apply(consume_args(),false)?==1
+   consume_new()?
+  }
+  provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {configure_file()?
+   assert consume_apply(consume_args(),false)?==2
+   consume_new()?
+  }
+ }
+}

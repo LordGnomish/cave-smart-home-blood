@@ -47,7 +47,7 @@ jobs:
           "$blood" check 2>&1 | tee "$evidence/check.txt"
           "$blood" lint 2>&1 | tee "$evidence/lint.txt"
           "$blood" test --engine native 2>&1 | tee "$evidence/native.txt"
-          python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(13,13,13,0,0,0),rows' "$evidence/native.txt"
+          python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(32,32,32,0,0,0),rows' "$evidence/native.txt"
           "$blood" build snapshot_sqlite_probe.main --release -o "$evidence/interop"
           sha256sum "$evidence/interop"
           python3 "$GITHUB_WORKSPACE/research/bsqlite-memory-probe/check_interop.py" "$evidence/interop" | tee "$evidence/interop.txt"
