@@ -7152,3 +7152,1149 @@ test "hue bound non_dimmable_spurious" {
     let r=hue_bound_read(x)
     assert r.code==5 && r.bridge==0 && r.light==0 && r.binding==0 && r.profile==0 && r.seq==0 && r.expires==0 && r.power==0 && !r.level_known && r.level==0
 }
+
+// Synthetic normalized Hue observation-to-lighting-config proposal. Independent
+// receipt/mapping attestations are conditional input; no TLS implementation,
+// physical power inference, command, or target-side receipt consumption.
+@derive(Copy)
+struct HueRuntimeReceipt {verified:bool,id:u64,mapping_verified:bool,mapped_profile:u64,mapped_revision:u64,generation:u64,registry:u64,config_digest:[u64;4],candidate_hash:[u64;4],state_hash:[u64;4],snapshot_revision:u64,snapshot_fence:u64,loop_id:u64,lease_id:u64,lease_fence:u64,report:HueBoundInput}
+@derive(Copy)
+struct HueRuntimeVerdict {proposal:RuntimeProposal,receipt:u64,observed_power:u8,level_known:bool,level:u16,observation_expiry:u64}
+priv fn hue_report_equal(a:HueBoundInput,b:HueBoundInput)->bool {return a.expected_bridge==b.expected_bridge && a.expected_light==b.expected_light && a.expected_binding==b.expected_binding && a.expected_scope==b.expected_scope && a.expected_profile==b.expected_profile && a.expected_clock==b.expected_clock && a.bridge==b.bridge && a.light==b.light && a.binding==b.binding && a.scope==b.scope && a.profile==b.profile && a.clock==b.clock && a.seq==b.seq && a.last_seq==b.last_seq && a.now==b.now && a.capture==b.capture && a.connect_capture==b.connect_capture && a.ttl==b.ttl && a.https==b.https && a.tls_verified==b.tls_verified && a.identity_verified==b.identity_verified && a.unique_claims==b.unique_claims && a.power==b.power && a.reach==b.reach && a.dimmable==b.dimmable && a.level_known==b.level_known && a.level==b.level}
+priv fn hue_runtime_empty(p:RuntimeProposal)->HueRuntimeVerdict {return HueRuntimeVerdict {proposal:p,receipt:0,observed_power:0,level_known:false,level:0,observation_expiry:0}}
+priv fn runtime_hue_observation(r:RuntimeContext,b:CfgBound,loop_id:u64,leased:CfgRow,c:SnapshotCandidate,e:SnapshotCommitEvidence,x:LightingInput,h:HueBoundInput,p:HueRuntimeReceipt,expected_receipt:u64)->HueRuntimeVerdict {
+    let selected=cfg_select(b,r.generation,r.registry,r.config_digest,loop_id,4,true)
+
+    if selected.code!=0 {return hue_runtime_empty(runtime_empty(19,selected.code))
+}
+    let a=selected.row
+
+    if !p.verified || p.id!=expected_receipt || expected_receipt==0 || p.generation!=r.generation || p.registry!=r.registry || !runtime_equal(p.config_digest,r.config_digest) || !runtime_equal(p.candidate_hash,c.candidate_hash) || !runtime_equal(p.state_hash,c.next.state) || p.snapshot_revision!=c.next.revision || p.snapshot_fence!=c.next.fence || p.loop_id!=loop_id || p.lease_id!=r.lease_id || p.lease_fence!=r.lease_fence || !hue_report_equal(h,p.report) {return hue_runtime_empty(runtime_empty(20,0))
+}
+    if !p.mapping_verified || p.mapped_profile!=a.profile || p.mapped_revision!=a.profile_revision || h.expected_bridge!=a.controller || h.expected_light!=a.physical || h.expected_binding!=a.binding || h.expected_scope!=r.registry || h.expected_clock!=c.next.clock || h.seq!=r.obs_seq || h.last_seq!=r.last_obs_seq || r.now>18446744073709551u64 || r.capture>r.now || a.ttl>86400 || h.now!=r.now*1000 || h.capture!=r.capture*1000 || h.ttl>a.ttl*1000 {return hue_runtime_empty(runtime_empty(21,0))
+}
+    let low=if h.capture<h.connect_capture {h.capture} else {h.connect_capture}
+
+    let high=if h.capture>h.connect_capture {h.capture} else {h.connect_capture}
+
+    let spread=high-low
+    if h.connect_capture>h.now || spread>5000 {return hue_runtime_empty(runtime_empty(22,5))
+}
+    let report=hue_bound_read(h)
+
+    if report.code!=1 {return hue_runtime_empty(runtime_empty(22,report.code))
+}
+    let expiry=report.expires/1000
+
+    if expiry<=r.now {return hue_runtime_empty(runtime_empty(22,4))
+}
+    if x.power!=report.power || x.level_known!=report.level_known || x.level!=report.level || x.level_supported!=h.dimmable || !x.verified || !x.reachable || x.ct_mode!=0 || x.ct_known || x.ct!=0 || x.want_ct!=0 || x.ct_supported || x.min_ct!=0 || x.max_ct!=0 {return hue_runtime_empty(runtime_empty(23,0))
+}
+    let v= runtime_lighting_config(r,b,loop_id,leased,c,e,x)
+
+    if v.status!=1 {return hue_runtime_empty(v)
+}
+    if expiry<v.expires {v.expires=expiry
+}
+    return HueRuntimeVerdict {proposal:v,receipt:p.id,observed_power:report.power,level_known:report.level_known,level:report.level,observation_expiry:expiry}
+
+}
+priv fn hue_runtime_report()->HueBoundInput {return HueBoundInput {expected_bridge:11,expected_light:22,expected_binding:3,expected_scope:3,expected_profile:1,expected_clock:5,bridge:11,light:22,binding:3,scope:3,profile:1,clock:5,seq:101,last_seq:100,now:1000000,capture:990000,connect_capture:991000,ttl:60000,https:true,tls_verified:true,identity_verified:true,unique_claims:true,power:1,reach:1,dimmable:true,level_known:true,level:7500}}
+priv fn hue_runtime_receipt(r:RuntimeContext,c:SnapshotCandidate,h:HueBoundInput)->HueRuntimeReceipt {return HueRuntimeReceipt {verified:true,id:77,mapping_verified:true,mapped_profile:4,mapped_revision:8,generation:r.generation,registry:r.registry,config_digest:r.config_digest,candidate_hash:c.candidate_hash,state_hash:c.next.state,snapshot_revision:c.next.revision,snapshot_fence:c.next.fence,loop_id:1,lease_id:r.lease_id,lease_fence:r.lease_fence,report:h}}
+
+test "hue runtime explicit_on" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==1 && v.proposal.domain_status==1 && v.proposal.op==2 && v.proposal.expires==1050 && v.proposal.physical==22 && v.proposal.binding==3 && v.receipt==77 && v.observed_power==1 && v.level_known==true && v.level==7500 && v.observation_expiry==1050
+}
+
+test "hue runtime off_retained_preload" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    x.level_mode=1
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==1 && v.proposal.domain_status==1 && v.proposal.op==3 && v.proposal.expires==1050 && v.proposal.physical==22 && v.proposal.binding==3 && v.receipt==77 && v.observed_power==1 && v.level_known==true && v.level==7500 && v.observation_expiry==1050
+}
+
+test "hue runtime off_retained_same_noop" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    x.want_power=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==18 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime on_to_off" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.power=2
+    x.power=2
+    x.want_power=1
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==1 && v.proposal.domain_status==1 && v.proposal.op==1 && v.proposal.expires==1050 && v.proposal.physical==22 && v.proposal.binding==3 && v.receipt==77 && v.observed_power==2 && v.level_known==true && v.level==7500 && v.observation_expiry==1050
+}
+
+test "hue runtime on_adjust" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.power=2
+    x.power=2
+    x.level_mode=1
+    x.want_power=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==1 && v.proposal.domain_status==1 && v.proposal.op==4 && v.proposal.expires==1050 && v.proposal.physical==22 && v.proposal.binding==3 && v.receipt==77 && v.observed_power==2 && v.level_known==true && v.level==7500 && v.observation_expiry==1050
+}
+
+test "hue runtime shorter_hue_expiry" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.ttl=40000
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==1 && v.proposal.domain_status==1 && v.proposal.op==2 && v.proposal.expires==1030 && v.proposal.physical==22 && v.proposal.binding==3 && v.receipt==77 && v.observed_power==1 && v.level_known==true && v.level==7500 && v.observation_expiry==1030
+}
+
+test "hue runtime connectivity_earlier_expiry" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.connect_capture=986000
+    h.ttl=60000
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==1 && v.proposal.domain_status==1 && v.proposal.op==2 && v.proposal.expires==1046 && v.proposal.physical==22 && v.proposal.binding==3 && v.receipt==77 && v.observed_power==1 && v.level_known==true && v.level==7500 && v.observation_expiry==1046
+}
+
+test "hue runtime switch_only" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.dimmable=false
+    h.level_known=false
+    h.level=0
+    x.level_supported=false
+    x.level_known=false
+    x.level=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==1 && v.proposal.domain_status==1 && v.proposal.op==2 && v.proposal.expires==1050 && v.proposal.physical==22 && v.proposal.binding==3 && v.receipt==77 && v.observed_power==1 && v.level_known==false && v.level==0 && v.observation_expiry==1050
+}
+
+test "hue runtime unknown_brightness_on" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.level_known=false
+    h.level=0
+    x.level_known=false
+    x.level=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==18 && v.proposal.domain_status==6 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime bad_config_mode" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    b=runtime_config_fixture(4,0,22,100)
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==19 && v.proposal.domain_status==14 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime wrong_loop" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    loop_id=2
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==19 && v.proposal.domain_status==13 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime wrong_receipt_id" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    expected=12
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime zero_receipt_id" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    expected=0
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime unverified_receipt" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    proof.verified=false
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime config_digest_mismatch" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    proof.config_digest[2]=99
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime receipt_state_hash_changed" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    proof.state_hash[1]=99
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime receipt_candidate_hash_changed" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    proof.candidate_hash[1]=99
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime receipt_snapshot_rev" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    proof.snapshot_revision=12
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime receipt_snapshot_fence" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    proof.snapshot_fence=22
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime receipt_lease" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    proof.lease_id=6
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime receipt_lease_fence" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    proof.lease_fence=8
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime same_time_hue_power_changed" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    h.power=2
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime same_time_hue_level_changed" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    h.level=6500
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==20 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime mapping_unverified" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    proof.mapping_verified=false
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==21 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime mapping_profile_wrong" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    proof.mapped_profile=5
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==21 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime mapping_revision_wrong" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    proof.mapped_revision=9
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==21 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime wrong_bridge" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.bridge=12
+    h.expected_bridge=12
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==21 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime wrong_light" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.light=23
+    h.expected_light=23
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==21 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime wrong_binding" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.binding=4
+    h.expected_binding=4
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==21 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime wrong_scope" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.scope=4
+    h.expected_scope=4
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==21 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime wrong_clock" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.clock=6
+    h.expected_clock=6
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==21 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime wrong_obs_seq" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.seq=102
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==21 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime wrong_capture_unit" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.capture=990
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==21 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime bad_now_unit" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.now=1000
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==21 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime connect_future" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.connect_capture=1000001
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==22 && v.proposal.domain_status==5 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime connect_skew_excess" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.connect_capture=984000
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==22 && v.proposal.domain_status==5 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime tls_bad" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.tls_verified=false
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==22 && v.proposal.domain_status==3 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime reach_unknown" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.reach=0
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==22 && v.proposal.domain_status==5 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime unreachable" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.reach=2
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==22 && v.proposal.domain_status==5 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime bad_level" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    h.level=10001
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==22 && v.proposal.domain_status==5 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime injected_power" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    x.power=2
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==23 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime injected_level" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    x.level=6000
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==23 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime injected_dimmable" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    x.level_supported=false
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==23 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime injected_known" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    x.level_known=false
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==23 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime injected_ct_request" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    x.ct_mode=1
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==23 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime injected_ct_observation" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    x.ct_known=true
+    x.ct=250
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==23 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime native_safety_hold" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    x.safety_hold=true
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==18 && v.proposal.domain_status==2 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime native_lease_fence" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    r.current_lease_fence=8
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==14 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
+
+test "hue runtime native_prior_receipt_not_durable" {
+    let r=runtime_context()
+    let leased=runtime_row()
+    let c=runtime_candidate()
+    let e=runtime_evidence(c)
+    let x=runtime_light()
+    let b=runtime_config_fixture(4,1,22,100)
+    let h=hue_runtime_report()
+    x.ct_supported=false
+    x.ct_known=false
+    x.ct=0
+    x.want_ct=0
+    x.min_ct=0
+    x.max_ct=0
+    e.atomic_durable=false
+    let proof=hue_runtime_receipt(r,c,h)
+    let expected=77u64
+    let loop_id=1u64
+    let v=runtime_hue_observation(r,b,loop_id,leased,c,e,x,h,proof,expected)
+    assert v.proposal.status==13 && v.proposal.domain_status==0 && v.proposal.op==0 && v.proposal.expires==0 && v.proposal.physical==0 && v.proposal.generation==0 && v.receipt==0 && v.observed_power==0 && !v.level_known && v.level==0 && v.observation_expiry==0
+}
