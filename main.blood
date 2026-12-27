@@ -1450,3 +1450,550 @@ priv fn run_zehnder_wire_shadow()->u8 needs { std.sys.Env, std.sys.Stdio } {
     }
 }
 
+
+// Pure admission of a canonical per-loop snapshot. Active prefix only; upstream authenticated boundary owns registry and identity/epoch/clock verification (flags are synthetic inputs, NOT authentication). Epoch rebaseline and durable cursor recovery are intentionally outside this function. Successful result is a candidate revision, not a commit or authorization; compare-and-swap the entire accepted active prefix and all cursors in independent durable storage before exposing it. No device I/O, commands or global all-house gate.
+@derive(Copy)
+struct SnapshotContext {loop_id:u64,registry:u64,config:u64,clock:u64,now:u64,revision:u64,request_revision:u64,skew:u64,verified:bool,checkpoint:bool,count:u32,obs_count:u32}
+@derive(Copy)
+struct SnapshotSpec {channel:u64,source:u64,device:u64,profile:u64,epoch:u64,last_seq:u64,ttl:u64}
+@derive(Copy)
+struct SnapshotObs {channel:u64,source:u64,device:u64,profile:u64,epoch:u64,seq:u64,loop_id:u64,registry:u64,config:u64,clock:u64,captured:u64,quality:u8,verified:bool}
+@derive(Copy)
+struct SnapshotVerdict {code:u8,next_revision:u64}
+
+priv fn deny_snapshot(code:u8)->SnapshotVerdict {return SnapshotVerdict {code:code,next_revision:0}}
+priv fn snapshot_gate(c:SnapshotContext,s:[SnapshotSpec;16],o:[SnapshotObs;16])->SnapshotVerdict {
+    if !c.verified || !c.checkpoint {return deny_snapshot(4)}
+    if c.loop_id==0 || c.registry==0 || c.config==0 || c.clock==0 || c.count==0 || c.count>16 {return deny_snapshot(2)}
+    if c.revision!=c.request_revision || c.revision==18446744073709551615u64 {return deny_snapshot(10)}
+    let next=c.revision+1
+    if c.obs_count!=c.count {return deny_snapshot(3)}
+    let i=0u64
+    let last=0u64
+    let min_capture=c.now
+    let max_capture=0u64
+    while i<16u64 && i<c.count.to_u64() {
+        let a=s[i]
+        let b=o[i]
+        if a.channel<=last || a.source==0 || a.device==0 || a.profile==0 || a.epoch==0 || a.ttl==0 {return deny_snapshot(2)}
+        last=a.channel
+        if b.channel!=a.channel {return deny_snapshot(3)}
+        if !b.verified {return deny_snapshot(4)}
+        if b.source!=a.source || b.device!=a.device || b.profile!=a.profile || b.loop_id!=c.loop_id || b.registry!=c.registry || b.config!=c.config {return deny_snapshot(5)}
+        if b.epoch!=a.epoch || b.clock!=c.clock {return deny_snapshot(6)}
+        if b.seq<=a.last_seq {return deny_snapshot(7)}
+        if b.quality!=0 {return deny_snapshot(11)}
+        if b.captured>c.now {return deny_snapshot(8)}
+        let age=c.now-b.captured
+        if age>=a.ttl {return deny_snapshot(8)}
+        if b.captured<min_capture {min_capture=b.captured}
+        if b.captured>max_capture {max_capture=b.captured}
+        i+=1u64
+    }
+    if max_capture<min_capture {return deny_snapshot(9)}
+    if max_capture-min_capture>c.skew {return deny_snapshot(9)}
+    return SnapshotVerdict {code:0,next_revision:next}
+}
+priv fn test_context()->SnapshotContext {return SnapshotContext {loop_id:1,registry:2,config:3,clock:4,now:1000,revision:5,request_revision:5,skew:20,verified:true,checkpoint:true,count:2,obs_count:2}}
+priv fn test_specs()->[SnapshotSpec;16] {let s=[SnapshotSpec {channel:1,source:10,device:21,profile:30,epoch:40,last_seq:80,ttl:100};16]
+s[1]=SnapshotSpec {channel:2,source:10,device:22,profile:30,epoch:40,last_seq:90,ttl:100}
+return s}
+priv fn test_obs()->[SnapshotObs;16] {let o=[SnapshotObs {channel:1,source:10,device:21,profile:30,epoch:40,seq:81,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true};16]
+o[1]=SnapshotObs {channel:2,source:10,device:22,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:985,quality:0,verified:true}
+return o}
+test "snapshot baseline" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+
+    let r=snapshot_gate(c,s,o)
+    assert r.code==0 && r.next_revision==6
+}
+
+test "snapshot unverified_context" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.verified=false
+    let r=snapshot_gate(c,s,o)
+    assert r.code==4 && r.next_revision==0
+}
+
+test "snapshot lost_checkpoint" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.checkpoint=false
+    let r=snapshot_gate(c,s,o)
+    assert r.code==4 && r.next_revision==0
+}
+
+test "snapshot loop_zero" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.loop_id=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot registry_zero" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.registry=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot config_zero" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.config=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot clock_zero" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.clock=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot revision_mismatch" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.request_revision=4
+    let r=snapshot_gate(c,s,o)
+    assert r.code==10 && r.next_revision==0
+}
+
+test "snapshot revision_exhausted" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.revision=18446744073709551615u64
+    c.request_revision=18446744073709551615u64
+    let r=snapshot_gate(c,s,o)
+    assert r.code==10 && r.next_revision==0
+}
+
+test "snapshot zero_required" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.count=0
+    c.obs_count=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot too_many" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.count=17
+    c.obs_count=17
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot missing" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.obs_count=1
+    let r=snapshot_gate(c,s,o)
+    assert r.code==3 && r.next_revision==0
+}
+
+test "snapshot extra" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.obs_count=3
+    let r=snapshot_gate(c,s,o)
+    assert r.code==3 && r.next_revision==0
+}
+
+test "snapshot duplicate_spec" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    s[1].channel=1
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot out_of_order_spec" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    s[0].channel=3
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot duplicate_observation" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].channel=1
+    let r=snapshot_gate(c,s,o)
+    assert r.code==3 && r.next_revision==0
+}
+
+test "snapshot unexpected_observation" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].channel=8
+    let r=snapshot_gate(c,s,o)
+    assert r.code==3 && r.next_revision==0
+}
+
+test "snapshot unverified_observation" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].verified=false
+    let r=snapshot_gate(c,s,o)
+    assert r.code==4 && r.next_revision==0
+}
+
+test "snapshot source_mismatch" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].source=71
+    let r=snapshot_gate(c,s,o)
+    assert r.code==5 && r.next_revision==0
+}
+
+test "snapshot device_mismatch" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].device=71
+    let r=snapshot_gate(c,s,o)
+    assert r.code==5 && r.next_revision==0
+}
+
+test "snapshot profile_mismatch" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].profile=71
+    let r=snapshot_gate(c,s,o)
+    assert r.code==5 && r.next_revision==0
+}
+
+test "snapshot loop_mismatch" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].loop_id=71
+    let r=snapshot_gate(c,s,o)
+    assert r.code==5 && r.next_revision==0
+}
+
+test "snapshot registry_mismatch" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].registry=71
+    let r=snapshot_gate(c,s,o)
+    assert r.code==5 && r.next_revision==0
+}
+
+test "snapshot config_mismatch" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].config=71
+    let r=snapshot_gate(c,s,o)
+    assert r.code==5 && r.next_revision==0
+}
+
+test "snapshot clock_mismatch" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].clock=71
+    let r=snapshot_gate(c,s,o)
+    assert r.code==6 && r.next_revision==0
+}
+
+test "snapshot epoch_mismatch" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].epoch=71
+    let r=snapshot_gate(c,s,o)
+    assert r.code==6 && r.next_revision==0
+}
+
+test "snapshot epoch_regression" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].epoch=1
+    let r=snapshot_gate(c,s,o)
+    assert r.code==6 && r.next_revision==0
+}
+
+test "snapshot epoch_zero" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    s[1].epoch=0
+    o[1].epoch=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot sequence_equal" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].seq=90
+    let r=snapshot_gate(c,s,o)
+    assert r.code==7 && r.next_revision==0
+}
+
+test "snapshot sequence_decrease" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].seq=89
+    let r=snapshot_gate(c,s,o)
+    assert r.code==7 && r.next_revision==0
+}
+
+test "snapshot sequence_exhausted" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    s[1].last_seq=18446744073709551615u64
+    o[1].seq=18446744073709551615u64
+    let r=snapshot_gate(c,s,o)
+    assert r.code==7 && r.next_revision==0
+}
+
+test "snapshot sequence_jump" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].seq=18446744073709551615u64
+    let r=snapshot_gate(c,s,o)
+    assert r.code==0 && r.next_revision==6
+}
+
+test "snapshot ttl_zero" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    s[1].ttl=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot future" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].captured=1001
+    let r=snapshot_gate(c,s,o)
+    assert r.code==8 && r.next_revision==0
+}
+
+test "snapshot fresh_boundary" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].captured=901
+    c.skew=100
+    let r=snapshot_gate(c,s,o)
+    assert r.code==0 && r.next_revision==6
+}
+
+test "snapshot stale_boundary" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].captured=900
+    c.skew=100
+    let r=snapshot_gate(c,s,o)
+    assert r.code==8 && r.next_revision==0
+}
+
+test "snapshot future_u64_max" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].captured=18446744073709551615u64
+    let r=snapshot_gate(c,s,o)
+    assert r.code==8 && r.next_revision==0
+}
+
+test "snapshot age_u64_max" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.now=18446744073709551615u64
+    o[1].captured=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==8 && r.next_revision==0
+}
+
+test "snapshot skew_equal" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].captured=980
+    c.skew=10
+    let r=snapshot_gate(c,s,o)
+    assert r.code==0 && r.next_revision==6
+}
+
+test "snapshot skew_exceeds" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].captured=979
+    c.skew=10
+    let r=snapshot_gate(c,s,o)
+    assert r.code==9 && r.next_revision==0
+}
+
+test "snapshot quality_unavailable" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].quality=1
+    let r=snapshot_gate(c,s,o)
+    assert r.code==11 && r.next_revision==0
+}
+
+test "snapshot quality_invalid" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].quality=2
+    let r=snapshot_gate(c,s,o)
+    assert r.code==11 && r.next_revision==0
+}
+
+test "snapshot quality_stale" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].quality=4
+    let r=snapshot_gate(c,s,o)
+    assert r.code==11 && r.next_revision==0
+}
+
+test "snapshot quality_unknown" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].quality=255
+    let r=snapshot_gate(c,s,o)
+    assert r.code==11 && r.next_revision==0
+}
+
+test "snapshot untrusted_before_quality" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].verified=false
+    o[1].quality=4
+    let r=snapshot_gate(c,s,o)
+    assert r.code==4 && r.next_revision==0
+}
+
+test "snapshot identity_before_replay" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].device=99
+    o[1].seq=90
+    let r=snapshot_gate(c,s,o)
+    assert r.code==5 && r.next_revision==0
+}
+
+test "snapshot epoch_before_freshness" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[1].epoch=99
+    o[1].captured=1001
+    let r=snapshot_gate(c,s,o)
+    assert r.code==6 && r.next_revision==0
+}
+
+test "snapshot optional_out_of_scope" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    c.count=1
+    c.obs_count=1
+    let r=snapshot_gate(c,s,o)
+    assert r.code==0 && r.next_revision==6
+}
+
+test "snapshot capture_now" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    o[0].captured=1000
+    o[1].captured=1000
+    c.skew=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==0 && r.next_revision==6
+}
+
+test "snapshot zero_source" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    s[1].source=0
+    o[1].source=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot zero_device" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    s[1].device=0
+    o[1].device=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot zero_profile" {
+    let c=test_context()
+    let s=test_specs()
+    let o=test_obs()
+    s[1].profile=0
+    o[1].profile=0
+    let r=snapshot_gate(c,s,o)
+    assert r.code==2 && r.next_revision==0
+}
+
+test "snapshot all_sixteen" {
+    let c=test_context()
+    c.count=16
+    c.obs_count=16
+    let s=[SnapshotSpec {channel:1,source:10,device:21,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:2,source:10,device:22,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:3,source:10,device:23,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:4,source:10,device:24,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:5,source:10,device:25,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:6,source:10,device:26,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:7,source:10,device:27,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:8,source:10,device:28,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:9,source:10,device:29,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:10,source:10,device:30,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:11,source:10,device:31,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:12,source:10,device:32,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:13,source:10,device:33,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:14,source:10,device:34,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:15,source:10,device:35,profile:30,epoch:40,last_seq:90,ttl:100},SnapshotSpec {channel:16,source:10,device:36,profile:30,epoch:40,last_seq:90,ttl:100}]
+    let o=[SnapshotObs {channel:1,source:10,device:21,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:2,source:10,device:22,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:3,source:10,device:23,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:4,source:10,device:24,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:5,source:10,device:25,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:6,source:10,device:26,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:7,source:10,device:27,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:8,source:10,device:28,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:9,source:10,device:29,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:10,source:10,device:30,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:11,source:10,device:31,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:12,source:10,device:32,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:13,source:10,device:33,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:14,source:10,device:34,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:15,source:10,device:35,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true},SnapshotObs {channel:16,source:10,device:36,profile:30,epoch:40,seq:91,loop_id:1,registry:2,config:3,clock:4,captured:990,quality:0,verified:true}]
+    let r=snapshot_gate(c,s,o)
+    assert r.code==0 && r.next_revision==6
+}
