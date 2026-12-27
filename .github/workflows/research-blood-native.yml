@@ -64,12 +64,13 @@ jobs:
               echo 'HOLD: reviewed application source or expected native tests missing' | tee "$evidence/hold.txt"
               exit 1
             fi
+            "$blood" pkg lock
             expected=$(cat expected-native-tests.txt)
             [[ "$expected" =~ ^[1-9][0-9]*$ ]]
           fi
           "$blood" check 2>&1 | tee "$evidence/check.txt"
           "$blood" lint 2>&1 | tee "$evidence/lint.txt"
-          "$blood" test --engine native 2>&1 | tee "$evidence/native-tests.txt"
+          "$blood" test main.blood --engine native 2>&1 | tee "$evidence/native-tests.txt"
           python3 - "$evidence/native-tests.txt" "$expected" <<'PY'
           import pathlib, re, sys
           log = pathlib.Path(sys.argv[1]).read_text()
@@ -82,7 +83,11 @@ jobs:
               raise SystemExit(f'native test count mismatch: {rows[0]}, expected={expected}')
           print(f'Expected/picked/executed/passed: {expected}; failed/skipped/refused: 0')
           PY
-          "$blood" build --release -o "$evidence/program" 2>&1 | tee "$evidence/build.txt"
+          if [ "$LANE" = compiler-smoke ]; then
+            "$blood" build --release -o "$evidence/program" 2>&1 | tee "$evidence/build.txt"
+          else
+            "$blood" build experiment.main --release -o "$evidence/program" 2>&1 | tee "$evidence/build.txt"
+          fi
           test -x "$evidence/program"
           sha256sum "$evidence/program" | tee "$evidence/program.sha256"
           if [ "$LANE" = compiler-smoke ]; then
@@ -93,6 +98,11 @@ jobs:
             python3 scripts/check_judo_shadow_cli.py "$evidence/program" judo | tee "$evidence/judo-cli-tests.txt"
             python3 scripts/check_zehnder_shadow_cli.py "$evidence/program" zehnder | tee "$evidence/zehnder-cli-tests.txt"
             python3 scripts/check_zehnder_wire_cli.py "$evidence/program" zehnder-wire | tee "$evidence/zehnder-wire-cli-tests.txt"
+            ("$blood" check research/zehnder-core/main.blood && "$blood" lint research/zehnder-core/main.blood && "$blood" test research/zehnder-core/main.blood --engine native) | tee "$evidence/zehnder-core-tests.txt"
+            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(285,285,285,0,0,0),rows' "$evidence/zehnder-core-tests.txt"
+            ("$blood" check research/zehnder-loopback/main.blood && "$blood" lint research/zehnder-loopback/main.blood && "$blood" build zehnder_loopback.main --release -o "$evidence/zehnder-loopback")
+            sha256sum "$evidence/zehnder-loopback" | tee "$evidence/zehnder-loopback.sha256"
+            python3 scripts/check_zehnder_loopback.py "$evidence/zehnder-loopback" | tee "$evidence/zehnder-loopback-tests.txt"
           fi
       - name: Preserve research evidence
         if: always()
