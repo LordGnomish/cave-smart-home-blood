@@ -93,6 +93,7 @@ jobs:
           if [ "$LANE" = compiler-smoke ]; then
             test "$("$evidence/program")" = 'hello from smoke'
           else
+            python3 scripts/check_room_client.py "$evidence/program" blood | tee "$evidence/room-client-tests.txt"
             python3 scripts/check_shadow_cli.py "$evidence/program" | tee "$evidence/cli-tests.txt"
             python3 scripts/check_hue_shadow_cli.py "$evidence/program" hue | tee "$evidence/hue-cli-tests.txt"
             python3 scripts/check_judo_shadow_cli.py "$evidence/program" judo | tee "$evidence/judo-cli-tests.txt"
