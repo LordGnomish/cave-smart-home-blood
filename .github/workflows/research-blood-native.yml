@@ -112,8 +112,8 @@ jobs:
               cp research/hue_direct/hue_{binding,acquire,app_key,direct,wire,runtime_read}.c "$rd/"
               cp research/hue_direct/hue_{binding,acquire,app_key,wire,runtime_read}.h "$rd/"
               cp research/hue_direct/hue_native_fixture_link.c "$rd/"
-              cp research/hue-runtime-native/main.blood "$rd/main.blood"
-              cp "research/hue-runtime-native/$variant.package.blood" "$rd/package.blood"
+              cp research/hue-runtime-native/main.blood.txt "$rd/main.blood"
+              cp "research/hue-runtime-native/$variant.package.blood.txt" "$rd/package.blood"
               (cd "$rd"; "$blood" check; "$blood" lint; "$blood" build hue_runtime_probe.main --release -o "$evidence/hue-runtime-$variant")
               sha256sum "$evidence/hue-runtime-$variant" | tee "$evidence/hue-runtime-$variant.sha256"
             done
