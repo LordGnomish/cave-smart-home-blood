@@ -6,6 +6,9 @@ Only tracked regular files are inspected; do not print secret values.
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
+import pathlib
 from pathlib import Path, PurePosixPath
 import re
 import stat
@@ -120,14 +123,89 @@ def tracked_files(root: Path) -> list[tuple[str, str]]:
     return files
 
 
+MANIFEST = "security/native-admission.json"
+DEPENDENCY_NAMES = {"package.blood", "workspace.blood"}
+
+def _unique_pairs(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("duplicate admission member")
+        out[key] = value
+    return out
+
+def _safe_path(value):
+    if type(value) is not str or not value or len(value) > 512:
+        raise ValueError("invalid admitted path")
+    path = pathlib.PurePosixPath(value)
+    if path.is_absolute() or path.as_posix() != value or any(p in (".", "..") for p in path.parts):
+        raise ValueError("invalid admitted path")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value) or "\\" in value:
+        raise ValueError("invalid admitted path")
+    return path
+
+def verify_native_admission(root, tracked):
+    """Only exact explicit file/mode admission; hard bans are independent."""
+    manifest = root / MANIFEST
+    if not manifest.exists():
+        if manifest.is_symlink() or MANIFEST in {p for _, p in tracked}:
+            raise ValueError("missing admission manifest")
+        return False
+    if (manifest.is_symlink() or manifest.resolve(strict=True) != manifest
+            or not manifest.is_file() or not 0 < manifest.stat().st_size <= 256 * 1024):
+        raise ValueError("invalid admission manifest")
+    raw = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=_unique_pairs)
+    if type(raw) is not dict or set(raw) != {"version", "files"} or type(raw["version"]) is not int or raw["version"] != 1:
+        raise ValueError("invalid admission schema")
+    entries = raw["files"]
+    if type(entries) is not list or not 1 <= len(entries) <= 1024:
+        raise ValueError("invalid admission entries")
+    expected = {}
+    for entry in entries:
+        if type(entry) is not dict:
+            raise ValueError("invalid admission entry")
+        name, mode = entry.get("path"), entry.get("mode")
+        p = _safe_path(name)
+        dep = p.name in DEPENDENCY_NAMES
+        keys = {"path", "mode", "sha256"} if dep else {"path", "mode"}
+        if set(entry) != keys or mode != "100644" or name in expected:
+            raise ValueError("invalid or duplicate admission entry")
+        expected[name] = mode
+        if dep:
+            digest = entry["sha256"]
+            file = root.joinpath(*p.parts)
+            if (type(digest) is not str or re.fullmatch(r"[a-f0-9]{64}", digest) is None
+                    or file.resolve(strict=True) != file or not file.is_file()
+                    or file.stat().st_size > 2 * 1024 * 1024
+                    or hashlib.sha256(file.read_bytes()).hexdigest() != digest):
+                raise ValueError("dependency manifest digest mismatch")
+    if MANIFEST not in expected:
+        raise ValueError("admission manifest is not tracked")
+    actual = {}
+    for mode, name in tracked:
+        _safe_path(name)
+        if name in actual:
+            raise ValueError("duplicate tracked path")
+        actual[name] = mode
+    if actual != expected:
+        raise ValueError("native source inventory differs from reviewed admission")
+    return True
+
+
 def run(root: Path) -> None:
     total = 0
     findings = []
     raw_project = None
-    for mode, name in tracked_files(root):
+    tracked = tracked_files(root)
+    # Preserve the hard path bans before evaluating native admission.
+    if any(name == MANIFEST for _, name in tracked):
+        for _, name in tracked:
+            source_path(name)
+    native_scope = verify_native_admission(root, tracked)
+    for mode, name in tracked:
         try:
             src = source_path(name)
-            if not HAS_PYTHON_REFERENCE:
+            if not HAS_PYTHON_REFERENCE and not native_scope:
                 if name not in DOCS_ONLY_TOOLING and not (src.suffix == ".md" or name in {"LICENSE", ".gitignore"}):
                     raise GuardError("new runtime source or tooling requires explicit security coverage")
                 if name not in DOCS_ONLY_TOOLING and mode != "100644":
@@ -167,6 +245,8 @@ def run(root: Path) -> None:
     print("Tracked source/public-data boundary passed.")
     if HAS_PYTHON_REFERENCE:
         print("SCA: zero Python application dependencies; build tooling and native compiler are not covered. No package build/install in this lane.")
+    elif native_scope:
+        print("SCA: approved source manifest digests only; compiler/runtime SCA and SBOM not established.")
     else:
         print("SCA: N/A on documentation-only main; runtime source introduction requires updated coverage.")
 
