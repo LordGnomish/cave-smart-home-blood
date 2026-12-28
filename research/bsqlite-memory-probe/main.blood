@@ -1,0 +1,634 @@
+namespace snapshot_sqlite_probe
+
+// Native capability probe ONLY. Memory + MemFs, no file-backed DB or real storage.
+@derive(Copy, Eq, Show)
+priv struct ProbeAbort { priv code:i64 }
+
+priv fn setup() needs {sql.Db} fails {sql.Error} {
+    sql.exec_script("""
+        CREATE TABLE checkpoint(id INTEGER PRIMARY KEY, rev INTEGER NOT NULL, fence INTEGER NOT NULL, digest TEXT NOT NULL);
+        INSERT INTO checkpoint VALUES(1,1,1,'old');
+        CREATE TABLE cursors(ch INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
+        INSERT INTO cursors VALUES(1,80),(2,90);
+        CREATE TABLE receipts(attempt TEXT PRIMARY KEY, rev INTEGER NOT NULL);
+    """)?
+}
+test "memory typed roundtrip" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint WHERE id=?",[sql.int(1)])?==1
+            assert sql.scalar<str>("SELECT digest FROM checkpoint WHERE id=?",[sql.int(1)])?=="old"
+        }
+    }
+}
+test "memory one CAS update commits all rows" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let changed=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+                let n=tx.exec(sql.frag("UPDATE checkpoint SET rev=2,fence=2,digest='new' WHERE id=1 AND rev=1 AND fence=1 AND digest='old'"))?
+                assert n==1
+                let _=tx.exec(sql.frag("UPDATE cursors SET seq=seq+1"))?
+                let _=tx.exec(sql.frag("INSERT INTO receipts VALUES('A',2)"))?
+                n
+            })?
+            assert changed==1
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==2
+            assert sql.scalar<i64>("SELECT SUM(seq) FROM cursors",[])?==172
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])?==1
+        }
+    }
+}
+test "memory stale CAS zero affected" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let got=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+                tx.exec(sql.frag("UPDATE checkpoint SET rev=2 WHERE id=1 AND rev=0 AND fence=0 AND digest='old'"))?
+            })?
+            assert got==0
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==1
+        }
+    }
+}
+test "memory rollback after checkpoint and one cursor" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let aborted:i64=try {
+                sql.tx_write(|mut tx:sql.Tx| -> () {
+                    let _=tx.exec(sql.frag("UPDATE checkpoint SET rev=2,fence=2,digest='new'"))?
+                    let _=tx.exec(sql.frag("UPDATE cursors SET seq=81 WHERE ch=1"))?
+                    fail ProbeAbort {code:99}
+                })?
+                0
+            } catch {ProbeAbort {code}=>code,_=>?}
+            assert aborted==99
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==1
+            assert sql.scalar<i64>("SELECT SUM(seq) FROM cursors",[])?==170
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])?==0
+        }
+    }
+}
+test "memory deferred foreign-key failure rolls back" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            sql.exec_script("CREATE TABLE p(id INTEGER PRIMARY KEY); CREATE TABLE c(pid INT REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED)")?
+            let res=try sql.tx(|mut tx:sql.Tx| -> () {
+                let _=tx.exec(sql.frag("INSERT INTO c(pid) VALUES(123)"))?
+            })
+            assert res is .Err(sql.Error.ForeignKeyViolation)
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM c",[])?==0
+        }
+    }
+}
+test "memory duplicate receipt aborts mutation" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let _=sql.exec("INSERT INTO receipts VALUES('A',1)",[])?
+            let res=try sql.tx_write(|mut tx:sql.Tx| -> () {
+                let _=tx.exec(sql.frag("UPDATE checkpoint SET rev=2"))?
+                let _=tx.exec(sql.frag("INSERT INTO receipts VALUES('A',2)"))?
+            })
+            assert res is .Err(sql.Error.UniqueViolation)
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==1
+            assert sql.scalar<i64>("SELECT rev FROM receipts WHERE attempt='A'",[])?==1
+        }
+    }
+}
+test "memory scopes isolated" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let _=sql.exec("UPDATE checkpoint SET rev=9",[])?
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==9
+        }
+        provide {sql.sqlite.Memory} {
+            setup()?
+            assert sql.scalar<i64>("SELECT rev FROM checkpoint",[])?==1
+        }
+    }
+}
+test "memory same revision but wrong digest denied" {
+    provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+        provide {sql.sqlite.Memory} {
+            setup()?
+            let changed=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+                tx.exec(sql.frag("UPDATE checkpoint SET rev=2 WHERE id=1 AND rev=1 AND fence=1 AND digest='forged'"))?
+            })?
+            assert changed==0
+            assert sql.scalar<str>("SELECT digest FROM checkpoint",[])?=="old"
+        }
+    }
+}
+
+ // File-backed fixture: only std.r#test.TempDir paths, no user DB or production.
+priv fn configure_file() needs {sql.sqlite.Sqlite} fails {sql.Error} {
+    sql.sqlite.Sqlite.pragma_exec("synchronous = FULL")?
+    assert sql.sqlite.Sqlite.pragma_i64("synchronous")? == 2i64
+    assert sql.sqlite.Sqlite.pragma_str("journal_mode")? == "wal"
+    assert sql.sqlite.Sqlite.pragma_i64("foreign_keys")? == 1i64
+}
+priv fn verify_file_old() needs {sql.Db} fails {sql.Error} {
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint WHERE id=1 AND rev=1 AND fence=1 AND digest='old'",[])? == 1
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM cursors WHERE (ch=1 AND seq=80) OR (ch=2 AND seq=90)",[])? == 2
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint",[])? == 1
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM cursors",[])? == 2
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])? == 0
+}
+priv fn commit_file_new() needs {sql.Db} fails {sql.Error} {
+    let n=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+        let changed=tx.exec(sql.frag("UPDATE checkpoint SET rev=2,fence=2,digest='new' WHERE id=1 AND rev=1 AND fence=1 AND digest='old'"))?
+        assert changed==1
+        let c1=tx.exec(sql.frag("UPDATE cursors SET seq=81 WHERE ch=1 AND seq=80"))?
+        let c2=tx.exec(sql.frag("UPDATE cursors SET seq=91 WHERE ch=2 AND seq=90"))?
+        assert c1==1 && c2==1
+        let _=tx.exec(sql.frag("INSERT INTO receipts VALUES('A',2)"))?
+        changed
+    })?
+    assert n==1
+}
+priv fn verify_file_new() needs {sql.Db} fails {sql.Error} {
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint WHERE id=1 AND rev=2 AND fence=2 AND digest='new'",[])? == 1
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM cursors WHERE (ch=1 AND seq=81) OR (ch=2 AND seq=91)",[])? == 2
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts WHERE attempt='A' AND rev=2",[])? == 1
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint",[])? == 1
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM cursors",[])? == 2
+    assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])? == 1
+}
+test "native_file_whole_bundle_reopens" {
+    provide {std.sys.SystemFs,std.sys.SystemEnv} {
+        let dir=std.r#test.TempDir.with_prefix("snapshot-blood-probe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            setup()?
+            verify_file_old()?
+            commit_file_new()?
+            verify_file_new()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            verify_file_new()?
+        }
+    }
+}
+test "native_file_rollback_partial_cursor_reopens" {
+    provide {std.sys.SystemFs,std.sys.SystemEnv} {
+        let dir=std.r#test.TempDir.with_prefix("snapshot-blood-probe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            setup()?
+            let aborted:i64=try {
+                sql.tx_write(|mut tx:sql.Tx| -> () {
+                    let _=tx.exec(sql.frag("UPDATE checkpoint SET rev=2,fence=2,digest='new'"))?
+                    let _=tx.exec(sql.frag("UPDATE cursors SET seq=81 WHERE ch=1"))?
+                    fail ProbeAbort {code:99}
+                })?
+                0
+            } catch {ProbeAbort {code}=>code,_=>?}
+            assert aborted==99
+            verify_file_old()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            verify_file_old()?
+        }
+    }
+}
+test "native_file_duplicate_attempt_rollback_reopens" {
+    provide {std.sys.SystemFs,std.sys.SystemEnv} {
+        let dir=std.r#test.TempDir.with_prefix("snapshot-blood-probe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            setup()?
+            commit_file_new()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            let res=try sql.tx_write(|mut tx:sql.Tx| -> () {
+                let _=tx.exec(sql.frag("UPDATE checkpoint SET rev=3,fence=3,digest='later'"))?
+                let _=tx.exec(sql.frag("UPDATE cursors SET seq=82 WHERE ch=1"))?
+                let _=tx.exec(sql.frag("INSERT INTO receipts VALUES('A',3)"))?
+            })
+            assert res is .Err(sql.Error.UniqueViolation)
+            verify_file_new()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            verify_file_new()?
+        }
+    }
+}
+test "native_file_stale_digest_cas_no_mutation" {
+    provide {std.sys.SystemFs,std.sys.SystemEnv} {
+        let dir=std.r#test.TempDir.with_prefix("snapshot-blood-probe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            setup()?
+            commit_file_new()?
+            let changed=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+                tx.exec(sql.frag("UPDATE checkpoint SET rev=3,fence=3,digest='later' WHERE id=1 AND rev=2 AND fence=2 AND digest='forged'"))?
+            })?
+            assert changed==0
+            verify_file_new()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            verify_file_new()?
+        }
+    }
+}
+test "native_file_receipt_exact_and_full_reopen" {
+    provide {std.sys.SystemFs,std.sys.SystemEnv} {
+        let dir=std.r#test.TempDir.with_prefix("snapshot-blood-probe")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            setup()?
+            commit_file_new()?
+        }
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+            configure_file()?
+            verify_file_new()?
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts WHERE attempt='A' AND rev=3",[])? == 0
+            assert sql.scalar<i64>("SELECT COUNT(*) FROM receipts WHERE attempt='B'",[])? == 0
+            assert sql.scalar<i64>("SELECT rev FROM receipts WHERE attempt='A'",[])? == 2
+        }
+    }
+}
+
+// Dedicated hosted fixture program, not product executable.
+priv fn interop_old()->bool needs {sql.Db} fails {sql.Error} {
+    return sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint WHERE id=1 AND rev=1 AND fence=1 AND digest='old'",[])?==1 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint",[])?==1 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM cursors WHERE (ch=1 AND seq=80) OR (ch=2 AND seq=90)",[])?==2 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM cursors",[])?==2 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])?==0
+}
+priv fn interop_new()->bool needs {sql.Db} fails {sql.Error} {
+    return sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint WHERE id=1 AND rev=2 AND fence=2 AND digest='new'",[])?==1 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM checkpoint",[])?==1 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM cursors WHERE (ch=1 AND seq=81) OR (ch=2 AND seq=91)",[])?==2 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM cursors",[])?==2 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM receipts WHERE attempt='A' AND rev=2",[])?==1 &&
+      sql.scalar<i64>("SELECT COUNT(*) FROM receipts",[])?==1
+}
+priv fn interop_cas() needs {sql.Db} fails {sql.Error} {
+    let n=sql.tx_write(|mut tx:sql.Tx| -> i64 {
+        if tx.scalar<i64>(sql.frag("SELECT COUNT(*) FROM checkpoint WHERE id=1 AND rev=1 AND fence=1 AND digest='old'"))?!=1 ||
+           tx.scalar<i64>(sql.frag("SELECT COUNT(*) FROM checkpoint"))?!=1 ||
+           tx.scalar<i64>(sql.frag("SELECT COUNT(*) FROM cursors WHERE (ch=1 AND seq=80) OR (ch=2 AND seq=90)"))?!=2 ||
+           tx.scalar<i64>(sql.frag("SELECT COUNT(*) FROM cursors"))?!=2 ||
+           tx.scalar<i64>(sql.frag("SELECT COUNT(*) FROM receipts"))?!=0 {fail sql.Error.Usage}
+        let a=tx.exec(sql.frag("UPDATE checkpoint SET rev=2,fence=2,digest='new' WHERE id=1 AND rev=1 AND fence=1 AND digest='old'"))?
+        let b=tx.exec(sql.frag("UPDATE cursors SET seq=81 WHERE ch=1 AND seq=80"))?
+        let c=tx.exec(sql.frag("UPDATE cursors SET seq=91 WHERE ch=2 AND seq=90"))?
+        let d=tx.exec(sql.frag("INSERT INTO receipts VALUES('A',2)"))?
+        if a!=1 || b!=1 || c!=1 || d!=1 {fail sql.Error.Usage}
+        a
+    })?
+    if n!=1 {fail sql.Error.Usage}
+}
+pub fn main()->u8 needs {std.sys.Env,std.sys.Fs,std.sys.Clock,std.sys.Stdio} {
+    let .Some(mode)=std.sys.Env.arg(0u64) else {return 2}
+    if std.sys.Env.arg(1u64) is .Some(_) || (mode!="CREATE" && mode!="CAS" && mode!="CHECK") {return 2}
+    try {
+        let cwd=std.sys.Fs.lstat(".")?
+        if !(cwd.kind is std.sys.FileKind.Dir) || (cwd.mode & 63u16)!=0u16 {return 2}
+        let marker=std.sys.Fs.lstat("fixture.marker")?
+        if !(marker.kind is std.sys.FileKind.File) || marker.nlink!=1 || marker.len>64 || (marker.mode & 63u16)!=0u16 {return 2}
+        if std.sys.Fs.read_text("fixture.marker")?!="CAVE_SQLITE_INTEROP_V1:\n" {return 2}
+        let exists=std.sys.Fs.exists("fixture.sqlite")?
+        if mode=="CREATE" && exists {return 2}
+        if mode!="CREATE" {
+            if !exists {return 2}
+            let st=std.sys.Fs.lstat("fixture.sqlite")?
+            if !(st.kind is std.sys.FileKind.File) || st.nlink!=1 || st.len>1048576u64 || (st.mode & 63u16)!=0u16 {return 2}
+        }
+        if std.sys.Fs.exists("fixture.sqlite-wal")? || std.sys.Fs.exists("fixture.sqlite-shm")? || std.sys.Fs.exists("fixture.sqlite-journal")? {return 2}
+        provide {std.sys.Clock.Fixed,sql.sqlite.Open("fixture.sqlite",.{})} {
+            configure_file()?
+            if mode=="CREATE" {
+                setup()?
+                if !interop_old()? {fail sql.Error.Usage}
+            } else if mode=="CAS" {
+                interop_cas()?
+                if !interop_new()? {fail sql.Error.Usage}
+            } else {
+                if !interop_new()? {fail sql.Error.Usage}
+            }
+            let cp=sql.sqlite.Sqlite.wal_checkpoint_mode(.Full)?
+            if cp.busy!=0 || cp.log<0 || cp.log!=cp.checkpointed {fail sql.Error.Usage}
+        }
+        std.sys.Stdio.write_out("SUCCESS\n")?
+        0
+    } catch {
+        _=>{
+            let _=(try std.sys.Stdio.write_err_bytes(b"synthetic interoperability fixture failed\n")).ok()
+            1
+        }
+    }
+}
+
+ // Synthetic durable local proposal consumption. No actual device, independent authority, target execution, or power-loss claim.
+ priv struct ConsumeArgs {
+   scope:i64, attempt:str, emission:str, expected_rev:i64, expected_hash:str, next_hash:str,
+   cfg:i64, cfg_hash:str, receipt:str, snap:i64, snapshot_fence:i64, lease:i64, lease_fence:i64, obs:i64,
+   now:i64, expires:i64
+ }
+ priv fn consume_setup() needs {sql.Db} fails {sql.Error} {
+   sql.exec_script("""
+   CREATE TABLE authority(scope INTEGER PRIMARY KEY, rev INTEGER NOT NULL, digest TEXT NOT NULL, cfg INTEGER NOT NULL, cfg_hash TEXT NOT NULL, receipt TEXT NOT NULL, snap INTEGER NOT NULL, sf INTEGER NOT NULL, lease INTEGER NOT NULL, lf INTEGER NOT NULL, obs INTEGER NOT NULL, consumed_snap INTEGER NOT NULL, consumed_sf INTEGER NOT NULL, consumed_obs INTEGER NOT NULL, valid_until INTEGER NOT NULL, safe INTEGER NOT NULL, cutover INTEGER NOT NULL, known INTEGER NOT NULL);
+   INSERT INTO authority VALUES(1,30,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',2,'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc','dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',11,21,5,7,101,10,20,100,1050,1,0,1);
+   CREATE TABLE consumption(attempt TEXT PRIMARY KEY, scope INTEGER NOT NULL REFERENCES authority(scope), emission TEXT NOT NULL, old_rev INTEGER NOT NULL, old_hash TEXT NOT NULL, next_rev INTEGER NOT NULL, next_hash TEXT NOT NULL, cfg INTEGER NOT NULL, cfg_hash TEXT NOT NULL, receipt TEXT NOT NULL, snap INTEGER NOT NULL, sf INTEGER NOT NULL, lease INTEGER NOT NULL, lf INTEGER NOT NULL, obs INTEGER NOT NULL, expires INTEGER NOT NULL, UNIQUE(scope,emission), UNIQUE(scope,cfg,snap), UNIQUE(scope,cfg,sf), UNIQUE(scope,cfg,obs));
+   """)?
+ }
+ priv fn consume_args()->ConsumeArgs {return ConsumeArgs {scope:1,attempt:"attempt-a",emission:"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",expected_rev:30,expected_hash:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",next_hash:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",cfg:2,cfg_hash:"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",receipt:"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",snap:11,snapshot_fence:21,lease:5,lease_fence:7,obs:101,now:1001,expires:1040}}
+ // Returns 1 new local durable consumption; 2 historical exact receipt read (no mutation); 3 conflict/invalid; 4 stale/expired. Errors are unknown/no success; caller reconciles exact receipt. A test-only injection rolls back after head CAS.
+ priv fn consume_apply(x:ConsumeArgs,abort_after_head:bool)->i64 needs {sql.Db} fails {sql.Error,ProbeAbort} {
+   if x.scope<=0 || x.attempt.len()==0 || x.attempt.len()>64 || x.emission.len()!=64 || x.expected_hash.len()!=64 || x.next_hash.len()!=64 || x.cfg_hash.len()!=64 || x.receipt.len()!=64 || x.expected_hash==x.next_hash || x.expected_rev<=0 || x.expected_rev==9223372036854775807i64 || x.cfg<=0 || x.snap<=0 || x.snapshot_fence<=0 || x.lease<=0 || x.lease_fence<=0 || x.obs<=0 || x.now<0 || x.expires<=0 {return 3}
+   let next_rev=x.expected_rev+1
+   return sql.tx_write(|mut tx:sql.Tx| -> i64 {
+      let exists=tx.scalar<i64>(sql"SELECT COUNT(*) FROM consumption WHERE attempt=${x.attempt}")?
+      if exists!=0 {
+         let exact=tx.scalar<i64>(sql"SELECT COUNT(*) FROM consumption WHERE attempt=${x.attempt} AND scope=${x.scope} AND emission=${x.emission} AND old_rev=${x.expected_rev} AND old_hash=${x.expected_hash} AND next_rev=${next_rev} AND next_hash=${x.next_hash} AND cfg=${x.cfg} AND cfg_hash=${x.cfg_hash} AND receipt=${x.receipt} AND snap=${x.snap} AND sf=${x.snapshot_fence} AND lease=${x.lease} AND lf=${x.lease_fence} AND obs=${x.obs} AND expires=${x.expires}")?
+         return if exact==1 {2} else {3}
+      }
+      if tx.scalar<i64>(sql"SELECT COUNT(*) FROM consumption WHERE scope=${x.scope} AND (emission=${x.emission} OR (cfg=${x.cfg} AND (snap=${x.snap} OR sf=${x.snapshot_fence} OR obs=${x.obs})))")?!=0 {return 3}
+      if x.now>=x.expires {return 4}
+      let changed=tx.exec(sql"UPDATE authority SET rev=${next_rev},digest=${x.next_hash},consumed_snap=${x.snap},consumed_sf=${x.snapshot_fence},consumed_obs=${x.obs} WHERE scope=${x.scope} AND rev=${x.expected_rev} AND digest=${x.expected_hash} AND cfg=${x.cfg} AND cfg_hash=${x.cfg_hash} AND receipt=${x.receipt} AND snap=${x.snap} AND sf=${x.snapshot_fence} AND lease=${x.lease} AND lf=${x.lease_fence} AND obs=${x.obs} AND consumed_snap<${x.snap} AND consumed_sf<${x.snapshot_fence} AND consumed_obs<${x.obs} AND valid_until>${x.now} AND valid_until>=${x.expires} AND safe=1 AND cutover=0 AND known=1")?
+      if changed==0 {return 4}
+      if changed!=1 {fail sql.Error.Usage}
+      if abort_after_head {fail ProbeAbort {code:77}}
+      let inserted=tx.exec(sql"INSERT INTO consumption VALUES(${x.attempt},${x.scope},${x.emission},${x.expected_rev},${x.expected_hash},${next_rev},${x.next_hash},${x.cfg},${x.cfg_hash},${x.receipt},${x.snap},${x.snapshot_fence},${x.lease},${x.lease_fence},${x.obs},${x.expires})")?
+      if inserted!=1 {fail sql.Error.Usage}
+      return 1
+   })?
+ }
+ priv fn consume_old() needs {sql.Db} fails {sql.Error} {
+   assert sql.scalar<i64>("SELECT COUNT(*) FROM authority WHERE scope=1 AND rev=30 AND digest='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' AND consumed_snap=10 AND consumed_sf=20 AND consumed_obs=100",[])?==1
+   assert sql.scalar<i64>("SELECT COUNT(*) FROM consumption",[])?==0
+ }
+ priv fn consume_new() needs {sql.Db} fails {sql.Error} {
+   assert sql.scalar<i64>("SELECT COUNT(*) FROM authority WHERE scope=1 AND rev=31 AND digest='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' AND consumed_snap=11 AND consumed_sf=21 AND consumed_obs=101",[])?==1
+   assert sql.scalar<i64>("SELECT COUNT(*) FROM consumption WHERE attempt='attempt-a' AND old_rev=30 AND next_rev=31 AND snap=11 AND sf=21 AND lease=5 AND lf=7 AND obs=101 AND expires=1040",[])?==1
+   assert sql.scalar<i64>("SELECT COUNT(*) FROM consumption",[])?==1
+ }
+ 
+test "consume success" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   
+   assert consume_apply(x,false)?==1i64
+   consume_new()?
+  }
+ }
+}
+
+test "consume wrong_authority_revision" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.expected_rev=29
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_authority_hash" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.expected_hash="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_config_generation" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.cfg=3
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_config_hash" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.cfg_hash="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_receipt" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.receipt="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_snapshot" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.snap=12
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_snapshot_fence" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.snapshot_fence=22
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_lease" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.lease=6
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_lease_fence" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.lease_fence=8
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_obs" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.obs=102
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume wrong_scope" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.scope=2
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume expired" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.now=x.expires
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume authority_deadline_shorter" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.expires=1051
+   assert consume_apply(x,false)?==4i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume rev_overflow" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   x.expected_rev=9223372036854775807i64
+   assert consume_apply(x,false)?==3i64
+   consume_old()?
+  }
+ }
+}
+
+test "consume historical exact read with expired retry" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   assert consume_apply(x,false)?==1
+   x.now=2000
+   assert consume_apply(x,false)?==2
+   consume_new()?
+  }
+ }
+}
+test "consume conflicting attempt and duplicate emission" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let x=consume_args()
+   assert consume_apply(x,false)?==1
+   x.emission="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+   assert consume_apply(x,false)?==3
+   x=consume_args()
+   x.attempt="attempt-b"
+   assert consume_apply(x,false)?==3
+   consume_new()?
+  }
+ }
+}
+test "consume safety and cutover current state" {
+ provide {std.sys.Clock.Fixed,std.sys.MemFs} {
+  provide {sql.sqlite.Memory} {
+   consume_setup()?
+   let _=sql.exec("UPDATE authority SET safe=0",[])?
+   assert consume_apply(consume_args(),false)?==4
+   let _=sql.exec("UPDATE authority SET safe=1,cutover=1",[])?
+   assert consume_apply(consume_args(),false)?==4
+   let _=sql.exec("UPDATE authority SET cutover=0,known=0",[])?
+   assert consume_apply(consume_args(),false)?==4
+   consume_old()?
+  }
+ }
+}
+test "consume file rollback and reopen" {
+ provide {std.sys.SystemFs,std.sys.SystemEnv} {
+  let dir=std.r#test.TempDir.with_prefix("consume-blood-probe")?
+  defer std.r#test.TempDir.close_quiet(move dir)
+  let db_path=std.path.join(std.r#test.TempDir.path(dir),"app.db")
+  provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {
+   configure_file()?
+   consume_setup()?
+   let aborted:i64=try {
+    consume_apply(consume_args(),true)?
+   } catch {ProbeAbort {code}=>code,_=>?}
+   assert aborted==77
+   consume_old()?
+  }
+  provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {configure_file()?
+   consume_old()?
+   assert consume_apply(consume_args(),false)?==1
+   consume_new()?
+  }
+  provide {std.sys.Clock.Fixed,sql.sqlite.Open(db_path,.{})} {configure_file()?
+   assert consume_apply(consume_args(),false)?==2
+   consume_new()?
+  }
+ }
+}

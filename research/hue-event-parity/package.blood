@@ -1,0 +1,1 @@
+Package { name: "hue_event_parity", src: ".", caps: [], test_caps: [] }

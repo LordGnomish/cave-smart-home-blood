@@ -1,0 +1,3 @@
+# First bounded native reconciliation projection
+
+This research slice evaluates typed boolean guards and strict timestamp freshness, returning fixed non-actuating strings. It contains 15 declared tests, pending independent GitHub hosted native verification; no actual device, API, credentials, config parser, resource binding, proposal identity, signed generation, expiry timestamp, full reason schema, or complete reference parity. Pending and held inputs collapse into a hold label in this narrow model; a later differential gate must distinguish the complete reference result. The CLI entry is intentionally inert. The source must not be used for control or production.

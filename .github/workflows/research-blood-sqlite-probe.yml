@@ -1,0 +1,61 @@
+name: Blood SQLite isolated capability probe
+on:
+  pull_request:
+    branches: [main]
+    paths: ['research/bsqlite-memory-probe/**', '.github/workflows/research-blood-sqlite-probe.yml']
+  push:
+    branches: ['prototype-blood-*']
+    paths: ['research/bsqlite-memory-probe/**', '.github/workflows/research-blood-sqlite-probe.yml']
+permissions:
+  contents: read
+jobs:
+  memory:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Pinned first-party package temporary database probe
+        shell: bash
+        env:
+          BLOOD_TOOLCHAIN: local
+          NO_COLOR: '1'
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d "$RUNNER_TEMP/blood-sqlite.XXXXXX")
+          mkdir -p "$tmp/toolchain" "$tmp/probe" "$RUNNER_TEMP/blood-sqlite-evidence"
+          evidence="$RUNNER_TEMP/blood-sqlite-evidence"
+          export BLOOD_CACHE_DIR="$tmp/cache"
+          export BLOOD_PKG_CACHE="$tmp/pkgs"
+          export BLOOD_CC=$(command -v clang)
+          test -x "$BLOOD_CC"
+          file="$tmp/blood-0.0.23-linux-x86_64.tar.gz"
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --max-time 180 --output "$file" https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
+          printf '%s  %s\n' 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a "$file" | sha256sum --check
+          tar --extract --gzip --file "$file" --directory "$tmp/toolchain" --no-same-owner --no-same-permissions
+          blood="$tmp/toolchain/blood"
+          "$blood" --version | tee "$evidence/compiler.txt"
+          git rev-parse HEAD | tee "$evidence/source.txt"
+          cp research/bsqlite-memory-probe/package.blood research/bsqlite-memory-probe/main.blood "$tmp/probe/"
+          cd "$tmp/probe"
+          "$blood" pkg lock 2>&1 | tee "$evidence/lock-log.txt"
+          test -f package.lock
+          cp package.lock "$evidence/package.lock"
+          grep -F 'f3fc22cb0beab5bef698feaf274a7d472deb61af' package.lock
+          "$blood" check 2>&1 | tee "$evidence/check.txt"
+          "$blood" lint 2>&1 | tee "$evidence/lint.txt"
+          "$blood" test --engine native 2>&1 | tee "$evidence/native.txt"
+          python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(32,32,32,0,0,0),rows' "$evidence/native.txt"
+          "$blood" build snapshot_sqlite_probe.main --release -o "$evidence/interop"
+          sha256sum "$evidence/interop"
+          python3 "$GITHUB_WORKSPACE/research/bsqlite-memory-probe/check_interop.py" "$evidence/interop" | tee "$evidence/interop.txt"
+      - name: Capture probe evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: blood-sqlite-memory-${{ github.sha }}
+          path: ${{ runner.temp }}/blood-sqlite-evidence/
+          if-no-files-found: warn
+          retention-days: 7

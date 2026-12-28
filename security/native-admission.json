@@ -1,0 +1,506 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": ".github/workflows/research-blood-native.yml",
+      "mode": "100644"
+    },
+    {
+      "path": ".github/workflows/research-blood-sqlite-probe.yml",
+      "mode": "100644"
+    },
+    {
+      "path": ".github/workflows/research-hue-direct.yml",
+      "mode": "100644"
+    },
+    {
+      "path": ".github/workflows/security.yml",
+      "mode": "100644"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/architecture.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/build-and-test.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/environment-observations.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/fixture-scope.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/hue-bound-read.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/hue-runtime-receipt.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/native-shadow-mcp.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/native-slice.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-config-admission.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-config-cli.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-config-selection.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-native-config-digest.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-proposal-consumption.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-proposal-finalization.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-readonly-mcp.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-room-client.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-room-projection.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/research-runtime-composition.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/SECURITY_PIPELINE.md",
+      "mode": "100644"
+    },
+    {
+      "path": "docs/zehnder-runtime-receipt.md",
+      "mode": "100644"
+    },
+    {
+      "path": "expected-native-tests.txt",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/coherent-snapshot-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/common-predicates-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/generic-lighting-intent-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/hue-dispatch-policy-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/hue-observation-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/judo-status-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/projection-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/room-client-envelope-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/room-projection-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/snapshot-durable-receipt-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/ventilation-comfort-intent-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/zehnder-envelope-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/zehnder-quality-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "fixtures/zehnder-wire-v1.json",
+      "mode": "100644"
+    },
+    {
+      "path": "LICENSE",
+      "mode": "100644"
+    },
+    {
+      "path": "main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "package.blood",
+      "mode": "100644",
+      "sha256": "b41a6d873cc66a80c6508d3c7089fd0093258f0354066dd801a562bc05c5eeb3"
+    },
+    {
+      "path": "README.md",
+      "mode": "100644"
+    },
+    {
+      "path": "research/bsqlite-memory-probe/check_interop.py",
+      "mode": "100644"
+    },
+    {
+      "path": "research/bsqlite-memory-probe/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/bsqlite-memory-probe/package.blood",
+      "mode": "100644",
+      "sha256": "0e2f2df5481583745592f449a6a0fa362370dd9f9f362fb884eb97f382346f18"
+    },
+    {
+      "path": "research/hue_direct/hue_ack.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_acquire.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_acquire.h",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_app_key.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_app_key.h",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_binding.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_binding.h",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_direct.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_intent.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_intent.h",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_native_fixture_link.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_no_key_fixture.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_runtime_read.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_runtime_read.h",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_wire_fixture.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_wire.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/hue_wire.h",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/package.blood",
+      "mode": "100644",
+      "sha256": "52720fa6ec4613516b28fca7c1d34e1de01e354b5c1147b1c24510eb6f166158"
+    },
+    {
+      "path": "research/hue_direct/README.md",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/test_hue_app_key.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/test_hue_binding.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/test_hue_chain.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/test_hue_chain.py",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/test_hue_client.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/test_hue_intent.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/test_hue_runtime_read.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/test_hue_tls.py",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/test_hue_wire.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/WIRE.md",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-dispatch-policy/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-dispatch-policy/package.blood",
+      "mode": "100644",
+      "sha256": "2f0253e12344160d7d8d6e7cd2a783d9ac147389e9436b2249f8d0a82dedb4e8"
+    },
+    {
+      "path": "research/hue-dispatch-policy/README.md",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-event-parity/build_vectors.py",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-event-parity/fixtures.json",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-event-parity/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-event-parity/oracle.py",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-event-parity/package.blood",
+      "mode": "100644",
+      "sha256": "ec9912f0830230b6fd257bf8e00b1e856befe4f1e5acab5e6253b24b821c1265"
+    },
+    {
+      "path": "research/hue-event-parity/README.md",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-event-parity/test_oracle.py",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-runtime-api/admit.py",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-runtime-api/envelope.py",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-runtime-api/launch.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-runtime-api/server.py",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-runtime-api/test_native_api.py",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-runtime-native/fixture.package.blood.txt",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-runtime-native/main.blood.txt",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue-runtime-native/production.package.blood.txt",
+      "mode": "100644"
+    },
+    {
+      "path": "research/protect-fixture/conformance.py",
+      "mode": "100644"
+    },
+    {
+      "path": "research/protect-fixture/contract.json",
+      "mode": "100644"
+    },
+    {
+      "path": "research/protect-fixture/fixtures.json",
+      "mode": "100644"
+    },
+    {
+      "path": "research/protect-fixture/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/protect-fixture/package.blood",
+      "mode": "100644",
+      "sha256": "54216e22985f3fbd112a1c646120f90b207b0a1ce818b62db6b707c07c8cf671"
+    },
+    {
+      "path": "research/protect-fixture/README.md",
+      "mode": "100644"
+    },
+    {
+      "path": "research/zehnder-core/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/zehnder-core/package.blood",
+      "mode": "100644",
+      "sha256": "de3cb9c87efb2083be14cab9af21e99f7e617d976b67125e3ff1f88a8d460de4"
+    },
+    {
+      "path": "research/zehnder-loopback/main.blood",
+      "mode": "100644"
+    },
+    {
+      "path": "research/zehnder-loopback/package.blood",
+      "mode": "100644",
+      "sha256": "d91847df89229b336d86efbb3593bb3fce8b9f53d4d175f4164b617612a778d8"
+    },
+    {
+      "path": "scripts/check_config_mcp.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_config_wire_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_config_wire_reference.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_hue_shadow_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_hue_wire_ffi.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_hue_wire_room_client.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_judo_shadow_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_room_client.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_shadow_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_snapshot_sqlite_reference.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_zehnder_loopback.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_zehnder_shadow_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "scripts/check_zehnder_wire_cli.py",
+      "mode": "100644"
+    },
+    {
+      "path": "security/check_repository.py",
+      "mode": "100644"
+    },
+    {
+      "path": "security/native-admission.json",
+      "mode": "100644"
+    },
+    {
+      "path": "security/test_repository_guard.py",
+      "mode": "100644"
+    },
+    {
+      "path": "security/test_scope_adversarial.py",
+      "mode": "100644"
+    },
+    {
+      "path": "workspace.blood",
+      "mode": "100644",
+      "sha256": "b8dea33d79644d21b70a61c82a233728147f41a5f518ac38a68f4a811138abaa"
+    }
+  ]
+}

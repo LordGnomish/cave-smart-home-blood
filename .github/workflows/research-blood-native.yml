@@ -1,0 +1,277 @@
+name: Blood research native
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'prototype-blood-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: blood-native-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [compiler-smoke, application-native, protect-fixture-native, hue-dispatch-native, hue-event-parity-native]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Pinned compiler and native test gate
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+          BLOOD_TOOLCHAIN: local
+          NO_COLOR: '1'
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          tmp=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
+          export BLOOD_CACHE_DIR="$tmp/cache"
+          export BLOOD_CC=$(command -v clang)
+          test -x "$BLOOD_CC"
+          version=$("$BLOOD_CC" -dumpversion)
+          test "${version%%.*}" -ge 16
+          evidence="$RUNNER_TEMP/blood-evidence"
+          mkdir -p "$tmp/toolchain" "$evidence"
+          file="$tmp/blood-0.0.23-linux-x86_64.tar.gz"
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --max-time 180 --output "$file" https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
+          printf '%s  %s\n' 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a "$file" | sha256sum --check | tee "$evidence/archive-check.txt"
+          tar --extract --gzip --file "$file" --directory "$tmp/toolchain" --no-same-owner --no-same-permissions
+          blood="$tmp/toolchain/blood"
+          test -x "$blood"
+          {
+            git rev-parse HEAD
+            uname -m
+            ldd --version | sed -n '1p'
+            "$BLOOD_CC" --version
+            "$blood" --version
+            sha256sum "$blood"
+          } | tee "$evidence/identity.txt"
+          if [ "$LANE" = hue-event-parity-native ]; then
+            # Pure normalized-result sequence model, isolated from the app workspace.
+            # No SSE/HA transport, provider or command execution; no fallback engine.
+            export BLOOD_NO_VERDICT_CACHE=1
+            policy="$GITHUB_WORKSPACE/research/hue-event-parity"
+            fixture="$policy/fixtures.json"
+            test -f "$policy/package.blood" && test -f "$policy/main.blood" && test -f "$policy/README.md" && test -f "$fixture" && test -f "$policy/oracle.py" && test -f "$policy/test_oracle.py" && test -f "$policy/build_vectors.py"
+            printf '%s  %s\n' e8952caa848d88bf179f501e6ea73a18f08e23bb2b4cf01b73a33493870af12a "$fixture" | sha256sum --check | tee "$evidence/hue-event-fixture-check.txt"
+            sha256sum "$policy/"{package.blood,main.blood,README.md,fixtures.json,oracle.py,test_oracle.py,build_vectors.py} | tee "$evidence/hue-event-inputs.sha256"
+            (cd "$policy"; PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_oracle) 2>&1 | tee "$evidence/hue-event-python-oracle.txt"
+            mkdir -p "$tmp/hue-event-parity"
+            cp "$policy/"{main.blood,package.blood} "$tmp/hue-event-parity/"
+            cd "$tmp/hue-event-parity"
+            "$blood" pkg lock
+            "$blood" check --all-errors 2>&1 | tee "$evidence/hue-event-check.txt"
+            grep -Fxq 'ok: check' "$evidence/hue-event-check.txt"
+            "$blood" lint 2>&1 | tee "$evidence/hue-event-lint.txt"
+            grep -Fxq 'ok: 0 lint findings' "$evidence/hue-event-lint.txt"
+            "$blood" test main.blood --list 2>&1 | tee "$evidence/hue-event-discovery.txt"
+            python3 - "$fixture" "$evidence/hue-event-discovery.txt" <<'PY'
+          import json,pathlib,re,sys
+          fixture=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          expected=sorted(case['name'] for case in fixture['cases'])
+          if fixture['schema']!=1 or len(expected)!=40 or len(set(expected))!=40:
+              raise SystemExit('Hue event fixture invalid')
+          data=pathlib.Path(sys.argv[2]).read_text()
+          names=re.findall(r'(?m)^hue_event_parity\.([a-z0-9_]+) \(depth 0, Direct\) native$',data)
+          if names!=expected or len(re.findall(r'(?m)^ok listed=40 picked=40 executed=0 passed=0 failed=0 skipped=0 refused=0\s*$',data))!=1:
+              raise SystemExit('Hue event discovery mismatch')
+          PY
+            "$blood" test main.blood --engine native 2>&1 | tee "$evidence/hue-event-native-tests.txt"
+            python3 - "$evidence/hue-event-native-tests.txt" <<'PY'
+          import pathlib,re,sys
+          data=pathlib.Path(sys.argv[1]).read_text()
+          rows=re.findall(r'(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$',data)
+          if len(rows)!=1 or tuple(map(int,rows[0]))!=(0,40,40,40,0,0,0):
+              raise SystemExit('Hue event native execution mismatch')
+          PY
+            # Synthetic reported observation only; no live-event or write readiness claim.
+            exit 0
+          fi
+          if [ "$LANE" = hue-dispatch-native ]; then
+            # Pure policy only: isolate the independent package from the root workspace.
+            # No device/provider libraries, external configuration, build or execution.
+            export BLOOD_NO_VERDICT_CACHE=1
+            policy="$GITHUB_WORKSPACE/research/hue-dispatch-policy"
+            fixture="$GITHUB_WORKSPACE/fixtures/hue-dispatch-policy-v1.json"
+            test -f "$policy/package.blood" && test -f "$policy/main.blood" && test -f "$policy/README.md" && test -f "$fixture"
+            printf '%s  %s\n' 29ebb2252f2c947e35088c9944b59bf91ef2f572d2094729a03c4fdbbacf138b "$fixture" | sha256sum --check | tee "$evidence/hue-dispatch-fixture-check.txt"
+            sha256sum "$policy/"{package.blood,main.blood,README.md} "$fixture" | tee "$evidence/hue-dispatch-inputs.sha256"
+            mkdir -p "$tmp/hue-dispatch-policy"
+            cp "$policy/"{main.blood,package.blood} "$tmp/hue-dispatch-policy/"
+            cd "$tmp/hue-dispatch-policy"
+            "$blood" pkg lock
+            "$blood" check --all-errors 2>&1 | tee "$evidence/hue-dispatch-check.txt"
+            grep -Fxq 'ok: check' "$evidence/hue-dispatch-check.txt"
+            "$blood" lint 2>&1 | tee "$evidence/hue-dispatch-lint.txt"
+            grep -Fxq 'ok: 0 lint findings' "$evidence/hue-dispatch-lint.txt"
+            "$blood" test main.blood --list 2>&1 | tee "$evidence/hue-dispatch-discovery.txt"
+            python3 - "$fixture" "$evidence/hue-dispatch-discovery.txt" <<'PY'
+          import json,pathlib,re,sys
+          fixture=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          expected=sorted(case['name'] for case in fixture['cases'])
+          if fixture['schema']!=1 or len(expected)!=32 or len(set(expected))!=32:
+              raise SystemExit('Hue dispatch fixture invalid')
+          data=pathlib.Path(sys.argv[2]).read_text()
+          names=re.findall(r'(?m)^hue_dispatch_policy\.([a-z0-9_]+) \(depth 0, Direct\) native$',data)
+          if names!=expected or len(re.findall(r'(?m)^ok listed=32 picked=32 executed=0 passed=0 failed=0 skipped=0 refused=0\s*$',data))!=1:
+              raise SystemExit('Hue dispatch discovery mismatch')
+          PY
+            "$blood" test main.blood --engine native 2>&1 | tee "$evidence/hue-dispatch-native-tests.txt"
+            python3 - "$evidence/hue-dispatch-native-tests.txt" <<'PY'
+          import pathlib,re,sys
+          data=pathlib.Path(sys.argv[1]).read_text()
+          rows=re.findall(r'(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$',data)
+          if len(rows)!=1 or tuple(map(int,rows[0]))!=(0,32,32,32,0,0,0):
+              raise SystemExit('Hue dispatch native execution mismatch')
+          PY
+            # No provider, device, persistence or executable runtime claim.
+            exit 0
+          fi
+          if [ "$LANE" = protect-fixture-native ]; then
+            cd "$GITHUB_WORKSPACE/research/protect-fixture"
+            test -f package.blood && test -f main.blood && test -f conformance.py && test -f contract.json && test -f fixtures.json && test -f README.md
+            "$blood" pkg lock
+            export BLOOD_NO_VERDICT_CACHE=1
+            "$blood" test main.blood --list 2>&1 | tee "$evidence/protect-test-discovery.txt"
+            python3 - "$evidence/protect-test-discovery.txt" <<'PY'
+          import pathlib,re,sys
+          data=pathlib.Path(sys.argv[1]).read_text()
+          names=re.findall(r'(?m)^protect_fixture\.(.+) \(depth 0, Direct\) native$',data)
+          expected=['camera-2','duplicate-id','event-close','event-motion','event-person','event-start-stale','event-vehicle','record-face','sequence-10','status-connected','status-connecting','status-disconnected','update-kind','wrong-context']
+          if names != expected or not re.search(r'(?m)^ok listed=14 picked=14 executed=0 passed=0 failed=0 skipped=0 refused=0\s*$',data):
+              raise SystemExit(f'Protect test discovery mismatch: {names!r}')
+          PY
+            "$blood" check 2>&1 | tee "$evidence/protect-check.txt"
+            "$blood" lint 2>&1 | tee "$evidence/protect-lint.txt"
+            "$blood" test main.blood --engine native 2>&1 | tee "$evidence/protect-native-tests.txt"
+            python3 - "$evidence/protect-native-tests.txt" <<'PY'
+          import pathlib,re,sys
+          rows=re.findall(r'(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$',pathlib.Path(sys.argv[1]).read_text())
+          if len(rows)!=1 or tuple(map(int,rows[0]))!=(0,14,14,14,0,0,0):
+              raise SystemExit(f'Protect native execution mismatch: {rows!r}')
+          PY
+            exe="$tmp/protect-fixture"
+            "$blood" build --dev -o "$exe" 2>&1 | tee "$evidence/protect-native-build.txt"
+            test -x "$exe"
+            file "$exe" | tee "$evidence/protect-native-file.txt"
+            grep -Eq 'ELF 64-bit LSB (pie )?executable, x86-64' "$evidence/protect-native-file.txt"
+            sha256sum main.blood package.blood conformance.py contract.json fixtures.json README.md "$exe" | tee "$evidence/protect-fixture-sha256.txt"
+            timeout 30s python3 -I conformance.py "$exe" | tee "$evidence/protect-conformance.json"
+            python3 - "$evidence/protect-conformance.json" <<'PY'
+          import json,pathlib,sys
+          result=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          if result != {'total':87,'pass':87,'failures':[]}:
+              raise SystemExit(f'Protect process gate mismatch: {result!r}')
+          PY
+            # This independent fixture-only lane must not run application/provider code.
+            exit 0
+          fi
+          if [ "$LANE" = compiler-smoke ]; then
+            cd "$tmp"
+            "$blood" new smoke
+            cd smoke
+            expected=1
+          else
+            cd "$GITHUB_WORKSPACE"
+            if ! { test -f package.blood && test -f main.blood && test -f expected-native-tests.txt; }; then
+              echo 'HOLD: reviewed application source or expected native tests missing' | tee "$evidence/hold.txt"
+              exit 1
+            fi
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends libjansson-dev libcurl4-openssl-dev libssl-dev
+            "$blood" pkg lock
+            expected=$(cat expected-native-tests.txt)
+            [[ "$expected" =~ ^[1-9][0-9]*$ ]]
+          fi
+          "$blood" check 2>&1 | tee "$evidence/check.txt"
+          "$blood" lint 2>&1 | tee "$evidence/lint.txt"
+          "$blood" test main.blood --engine native 2>&1 | tee "$evidence/native-tests.txt"
+          python3 - "$evidence/native-tests.txt" "$expected" <<'PY'
+          import pathlib, re, sys
+          log = pathlib.Path(sys.argv[1]).read_text()
+          expected = int(sys.argv[2])
+          rows = re.findall(r'(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$', log)
+          if len(rows) != 1:
+              raise SystemExit('missing/ambiguous native test summary')
+          listed, picked, executed, passed, failed, skipped, refused = map(int, rows[0])
+          if not (picked == executed == passed == expected and failed == skipped == refused == 0):
+              raise SystemExit(f'native test count mismatch: {rows[0]}, expected={expected}')
+          print(f'Expected/picked/executed/passed: {expected}; failed/skipped/refused: 0')
+          PY
+          if [ "$LANE" = compiler-smoke ]; then
+            "$blood" build --release -o "$evidence/program" 2>&1 | tee "$evidence/build.txt"
+          else
+            "$blood" build experiment.main --release -o "$evidence/program" 2>&1 | tee "$evidence/build.txt"
+          fi
+          test -x "$evidence/program"
+          sha256sum "$evidence/program" | tee "$evidence/program.sha256"
+          if [ "$LANE" = compiler-smoke ]; then
+            test "$("$evidence/program")" = 'hello from smoke'
+          else
+            python3 scripts/check_room_client.py "$evidence/program" blood | tee "$evidence/room-client-tests.txt"
+            python3 scripts/check_shadow_cli.py "$evidence/program" | tee "$evidence/cli-tests.txt"
+            python3 scripts/check_hue_shadow_cli.py "$evidence/program" hue | tee "$evidence/hue-cli-tests.txt"
+            (cd research/hue_direct
+              "$blood" check
+              "$blood" lint
+              "$blood" test main.blood --engine native | tee "$evidence/hue-wire-native-tests.txt"
+              "$blood" build hue_wire_probe.main --release -o "$evidence/hue-wire-probe")
+            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(1,1,1,0,0,0),rows' "$evidence/hue-wire-native-tests.txt"
+            python3 scripts/check_hue_wire_ffi.py "$evidence/hue-wire-probe" "$evidence/program" | tee "$evidence/hue-wire-gate-tests.txt"
+            python3 scripts/check_hue_wire_room_client.py blood "$evidence/hue-wire-probe" "$evidence/program" | tee "$evidence/hue-wire-room-client.txt"
+            for variant in production fixture; do
+              rd="$tmp/runtime-$variant"
+              mkdir -p "$rd"
+              cp research/hue_direct/hue_{binding,acquire,app_key,direct,wire,runtime_read}.c "$rd/"
+              cp research/hue_direct/hue_{binding,acquire,app_key,wire,runtime_read}.h "$rd/"
+              cp research/hue_direct/hue_native_fixture_link.c "$rd/"
+              cp research/hue-runtime-native/main.blood.txt "$rd/main.blood"
+              cp "research/hue-runtime-native/$variant.package.blood.txt" "$rd/package.blood"
+              (cd "$rd"; "$blood" check; "$blood" lint; "$blood" build hue_runtime_probe.main --release -o "$evidence/hue-runtime-$variant")
+              sha256sum "$evidence/hue-runtime-$variant" | tee "$evidence/hue-runtime-$variant.sha256"
+            done
+            # Production native binary sees no actual configuration here; must be unknown.
+            test "$("$evidence/hue-runtime-production")" = '{"reported_power_class":0,"brightness_usable":false,"mode":"read_only"}'
+            if nm "$evidence/hue-runtime-production" | grep -Eq 'cave_hue_runtime_fixture_packed|cave_hue_http_fixture'; then exit 1; fi
+            python3 research/hue_direct/test_hue_chain.py "$evidence/hue-runtime-fixture" --native-runtime | tee "$evidence/hue-runtime-native-chain.txt"
+
+            # Test-only service/reader integration. The fixture package redirects
+            # its acquisition to 127.0.0.1:18443; never pass the production binary.
+            api_test=research/hue-runtime-api
+            if cmp -s "$evidence/hue-runtime-production" "$evidence/hue-runtime-fixture"; then
+              echo 'HOLD: production and loopback fixture binaries unexpectedly match'
+              exit 1
+            fi
+            "$BLOOD_CC" -std=c17 -O2 -Wall -Wextra -Werror "$api_test/launch.c" -o "$tmp/hue-native-api-launch"
+            sha256sum "$tmp/hue-native-api-launch" "$api_test/"{launch.c,server.py,envelope.py,admit.py,test_native_api.py} | tee "$evidence/hue-runtime-native-api-inputs.sha256"
+            python3 -E "$api_test/test_native_api.py" "$evidence/hue-runtime-fixture" "$tmp/hue-native-api-launch" | tee "$evidence/hue-runtime-native-api-tests.txt"
+            test "$(grep -c '^PASS ' "$evidence/hue-runtime-native-api-tests.txt")" -eq 5
+            grep -Fxq '5/5 native reader to client API TLS fixture' "$evidence/hue-runtime-native-api-tests.txt"
+            python3 scripts/check_judo_shadow_cli.py "$evidence/program" judo | tee "$evidence/judo-cli-tests.txt"
+            python3 scripts/check_zehnder_shadow_cli.py "$evidence/program" zehnder | tee "$evidence/zehnder-cli-tests.txt"
+            python3 scripts/check_zehnder_wire_cli.py "$evidence/program" zehnder-wire | tee "$evidence/zehnder-wire-cli-tests.txt"
+            ("$blood" check research/zehnder-core/main.blood && "$blood" lint research/zehnder-core/main.blood && "$blood" test research/zehnder-core/main.blood --engine native) | tee "$evidence/zehnder-core-tests.txt"
+            python3 -c 'import pathlib,re,sys; rows=re.findall(r"(?m)^ok listed=(\d+) picked=(\d+) executed=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+) refused=(\d+)\s*$",pathlib.Path(sys.argv[1]).read_text()); assert len(rows)==1 and tuple(map(int,rows[0][1:]))==(285,285,285,0,0,0),rows' "$evidence/zehnder-core-tests.txt"
+            ("$blood" check research/zehnder-loopback/main.blood && "$blood" lint research/zehnder-loopback/main.blood && "$blood" build zehnder_loopback.main --release -o "$evidence/zehnder-loopback")
+            sha256sum "$evidence/zehnder-loopback" | tee "$evidence/zehnder-loopback.sha256"
+            python3 scripts/check_zehnder_loopback.py "$evidence/zehnder-loopback" | tee "$evidence/zehnder-loopback-tests.txt"
+            python3 scripts/check_snapshot_sqlite_reference.py 2>&1 | tee "$evidence/snapshot-sqlite-reference.txt"
+            python3 scripts/check_config_wire_reference.py 2>&1 | tee "$evidence/config-wire-reference.txt"
+            python3 scripts/check_config_wire_cli.py "$evidence/program" cfg-wire | tee "$evidence/config-wire-cli-tests.txt"
+            python3 scripts/check_config_mcp.py "$evidence/program" | tee "$evidence/config-mcp-tests.txt"
+          fi
+      - name: Preserve research evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: blood-${{ matrix.lane }}-${{ github.sha }}
+          path: ${{ runner.temp }}/blood-evidence/
+          if-no-files-found: warn
+          retention-days: 7

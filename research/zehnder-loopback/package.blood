@@ -1,0 +1,1 @@
+Package { name: "zehnder_loopback", src: ".", entry: "zehnder_loopback.main", caps: [.Env, .Stdio, .Net, .Clock], test_caps: [], deps: [Dep { name: "zehnder_core", source: .Path { path: "../zehnder-core" }, caps: [] }] }
