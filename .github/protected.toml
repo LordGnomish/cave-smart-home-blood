@@ -2,9 +2,13 @@
 # and why, and the next pull request changes it. How it works stands at the top of gates/gates.py in LordGnomish/.github.
 files = [
     ".github/workflows/research-blood-native.yml",
+    ".github/workflows/research-blood-sqlite-probe.yml",
+    ".github/workflows/research-hue-direct.yml",
     ".github/workflows/security.yml",
     "expected-native-tests.txt",
+    "research/hue_direct/test_checkers.c",
     "research/hue_direct/test_hue_chain.py",
+    "research/hue_direct/tests.sh",
     "scripts/check_config_mcp.py",
     "scripts/check_config_wire_cli.py",
     "scripts/check_config_wire_reference.py",
