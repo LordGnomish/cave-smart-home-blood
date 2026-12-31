@@ -2,9 +2,13 @@
 # and why, and the next pull request changes it. How it works stands at the top of gates/gates.py in LordGnomish/.github.
 files = [
     ".github/workflows/research-blood-native.yml",
+    ".github/workflows/research-blood-sqlite-probe.yml",
+    ".github/workflows/research-hue-direct.yml",
     ".github/workflows/security.yml",
     "expected-native-tests.txt",
+    "research/hue_direct/test_checkers.c",
     "research/hue_direct/test_hue_chain.py",
+    "research/hue_direct/tests.sh",
     "scripts/check_config_mcp.py",
     "scripts/check_config_wire_cli.py",
     "scripts/check_config_wire_reference.py",
@@ -21,9 +25,3 @@ files = [
     "security/check_repository.py",
     "security/native-admission.json",
 ]
-
-[[change]]
-path = "security/native-admission.json"
-sha256 = "3594238796c116963c6743602652e5ad179de46c05a572be450ea41b15c6f6bb"
-reason = "The list of all files gets two new ones: the script with the tests of the C code, and a program that shows that the memory checkers work (C23-3)."
-last_day = 2027-01-31

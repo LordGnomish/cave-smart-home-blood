@@ -273,6 +273,10 @@
       "mode": "100644"
     },
     {
+      "path": "research/hue_direct/test_checkers.c",
+      "mode": "100644"
+    },
+    {
       "path": "research/hue_direct/test_hue_app_key.c",
       "mode": "100644"
     },
@@ -306,6 +310,10 @@
     },
     {
       "path": "research/hue_direct/test_hue_wire.c",
+      "mode": "100644"
+    },
+    {
+      "path": "research/hue_direct/tests.sh",
       "mode": "100644"
     },
     {
