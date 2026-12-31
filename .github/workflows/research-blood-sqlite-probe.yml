@@ -2,14 +2,13 @@ name: Blood SQLite isolated capability probe
 on:
   pull_request:
     branches: [main]
-    paths: ['research/bsqlite-memory-probe/**', '.github/workflows/research-blood-sqlite-probe.yml']
   push:
-    branches: ['prototype-blood-*']
-    paths: ['research/bsqlite-memory-probe/**', '.github/workflows/research-blood-sqlite-probe.yml']
+    branches: [main, 'prototype-blood-*']
 permissions:
   contents: read
 jobs:
   memory:
+    name: SQLite in memory with Blood
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
