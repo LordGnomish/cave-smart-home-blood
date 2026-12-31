@@ -23,4 +23,5 @@ files = [
     "scripts/check_zehnder_shadow_cli.py",
     "scripts/check_zehnder_wire_cli.py",
     "security/check_repository.py",
+    "security/native-admission.json",
 ]
